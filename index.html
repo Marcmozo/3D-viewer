@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Przeglądarka STEP AI</title>
+<meta name="claude:search" content="Przeglądarka złożeń CAD w formacie STEP, IGES i BREP oraz modeli OBJ, FBX, GLB i glTF z teksturami, także z archiwów ZIP, działająca w przeglądarce, ze studyjnym oświetleniem, cieniami i fotorealistycznym ray-tracingiem (path tracing) z głębią ostrości. Użytkownik wczytuje plik, ustawia ogniskową, rzut izometryczny lub perspektywiczny, jasność, światła i materiały, a potem buduje prompt do wygenerowania wizualizacji AI w wybranym stylu. Wygląda jak narzędzie do renderingu produktowego z widokiem 3D i panelem ustawień.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: precyzyjne narzędzie warsztatowe, spokojne, bez ozdobników
+   IDEA: stół studia fotografii produktowej – bezszwowe tło, softboxy, karta ustawień jak etykieta
+   PICTURE: sam widok 3D złożenia w kadrze, zajmuje większość ekranu
+   COLOUR and TYPE: biel, szmaragd #00a86b, blady róż #ffd6e0, czerń; noc #04140d; Schibsted Grotesk
+   LAYOUT: kadr po lewej, panel z zakładkami po prawej; poniżej 900px kadr nad panelem */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0f0d,#e8f3ee);--mute:light-dark(#5b6762,#93a89f);--line:light-dark(#e3e8e5,#173226);--em:#00a86b;--emi:light-dark(#00875a,#33c48d);--pink:light-dark(#ffd6e0,#3a1f28);--card:light-dark(#f5f8f6,#0a1f16)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--em);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:12px;padding:10px max(2vw,14px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em;line-height:1.1}
+.top h1 span{display:inline-block;background:var(--em);color:#fff;border-radius:5px;padding:1px 6px;margin-left:6px;font-size:13px;vertical-align:3px}
+.top .file{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{min-height:40px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--em)}
+.btn.pri{background:var(--em);border-color:var(--em);color:#fff;font-weight:700}
+.btn.pri:hover{background:#00955f}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.rt[aria-pressed=true]{background:var(--pink);border-color:#e7a3b4;color:light-dark(#5a1d2c,#ffd6e0);font-weight:700}
+.hud b.pt{background:#ffd6e0;color:#5a1d2c}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:calc(100vh - 62px);min-height:520px}
+.stage{position:relative;background:light-dark(#e9ecee,#020a07);overflow:hidden;display:grid;place-items:center}
+.frame{position:relative;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 10px 40px rgba(0,0,0,.12)}
+.frame canvas{display:block;width:100%;height:100%;touch-action:none}
+.hud{position:absolute;left:10px;bottom:10px;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}
+.hud b{pointer-events:none;background:rgba(255,255,255,.88);color:#0b0f0d;font-size:12px;font-weight:500;padding:3px 8px;border-radius:5px;white-space:nowrap}
+.views{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:5px}
+.views button{min-width:44px;min-height:34px;font-size:12px;border-radius:6px;border:0;background:rgba(255,255,255,.9);color:#0b0f0d;cursor:pointer;font-weight:500}
+.views button:hover{background:#fff;box-shadow:inset 0 0 0 2px var(--em)}
+.views button[aria-pressed=true]{background:#00a86b;color:#fff}
+.cmap{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none;display:none}
+.pickhint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#00a86b;color:#fff;font-weight:700;font-size:13px;padding:6px 12px;border-radius:6px;display:none;white-space:nowrap;z-index:4}
+.stage.pick .pickhint{display:block}
+.drop{position:absolute;inset:0;display:none;place-items:center;background:rgba(0,168,107,.18);border:3px dashed var(--em);font-weight:800;font-size:22px;color:#00573a;z-index:5}
+.stage.over .drop{display:grid}
+.busy{position:absolute;inset:0;display:none;place-items:center;background:rgba(4,20,13,.55);z-index:6;color:#fff;text-align:center}
+.busy.on{display:grid}
+.busy .bar{width:240px;height:6px;background:rgba(255,255,255,.2);border-radius:3px;margin:12px auto 0;overflow:hidden}
+.busy .bar i{display:block;height:100%;width:0;background:var(--em);transition:width .2s}
+.ptbar{position:absolute;top:10px;left:10px;display:none;gap:6px;flex-wrap:wrap;z-index:4;max-width:calc(100% - 80px)}
+.ptbar.on{display:flex}
+.ptbar button{min-height:40px;padding:6px 12px;border-radius:8px;border:0;background:rgba(255,255,255,.93);color:#0b0f0d;font-weight:700;cursor:pointer;font-size:13px}
+.ptbar button[aria-pressed=true]{background:#00a86b;color:#fff}
+.stage.pick canvas{cursor:crosshair}
+.fmark{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #00a86b;border-radius:50%;box-shadow:0 0 0 2px rgba(255,255,255,.8);pointer-events:none;display:none}
+.fmark::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#00a86b;border-radius:50%}
+.note{position:absolute;top:10px;left:10px;font-size:12px;background:var(--pink);color:light-dark(#5a1d2c,#ffd6e0);padding:4px 9px;border-radius:5px;max-width:60%}
+@media(max-width:900px){.app{grid-template-columns:1fr;height:auto}.stage{height:58vh;min-height:320px}}
+</style>
+<header class="top">
+  <h1>Przeglądarka STEP<span>AI</span></h1>
+  <div class="file">
+    <label class="btn pri" for="fileIn">Wczytaj model…</label>
+    <input id="fileIn" type="file" multiple accept=".step,.stp,.iges,.igs,.brep,.brp,.obj,.mtl,.fbx,.glb,.gltf,.bin,.zip,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tga,application/zip" hidden>
+    <button class="btn rt" id="ptBtn" aria-pressed="false">Ray-tracing</button>
+    <button class="btn" id="pngBtn">Zapisz render</button>
+  </div>
+</header>
+<main class="app">
+  <section class="stage" id="stage">
+    <div class="frame" id="frame"><canvas id="cv"></canvas><canvas class="cmap" id="cmap"></canvas><div class="fmark" id="fmark"></div></div>
+    <div class="pickhint">Dotknij części, na której ma być ostrość</div>
+    <div class="ptbar" id="ptbar"><button id="pauseBtn">Zatrzymaj</button><button id="saveBtn">Zapisz obraz</button><button id="jobBtn2">Renderuj do pliku</button></div>
+    <div class="note" id="note">Przykładowe złożenie: wałek z kołem zębatym. Wczytaj własny plik STEP, IGES, OBJ, FBX, GLB lub glTF (tekstury możesz dobrać od razu albo spakować razem w ZIP) lub upuść go tutaj.</div>
+    <div class="views" id="views">
+      <button data-v="iso" title="Widok izometryczny">ISO</button>
+      <button data-v="front" title="Przód">Przód</button>
+      <button data-v="right" title="Prawy bok">Bok</button>
+      <button data-v="top" title="Góra">Góra</button>
+      <button data-v="q" title="Widok 3/4">3/4</button>
+      <button data-v="focus" id="pickV" aria-pressed="false" title="Wskaż punkt ostrości">◎</button>
+      <button data-v="fit" title="Dopasuj do kadru">⤢</button>
+    </div>
+    <div class="hud" id="hud"></div>
+    <div class="drop">Upuść model lub ZIP</div>
+    <div class="busy" id="busy"><div><div id="busyT">Wczytywanie…</div><div class="bar"><i id="busyB"></i></div></div></div>
+  </section>
+
+<style>
+.panel{border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
+.tabs button{min-height:46px;padding:0 2px;font-size:14px;border:0;background:none;cursor:pointer;font-weight:500;color:var(--mute);border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);font-weight:700;border-bottom-color:var(--em)}
+.pane{display:none;overflow-y:auto;padding:16px 18px 28px;flex:1}
+.pane.on{display:block}
+.pane h3{font-size:13px;font-weight:700;margin:18px 0 8px;color:var(--mute)}
+.pane h3:first-child{margin-top:0}
+.row{display:grid;grid-template-columns:118px minmax(0,1fr) 56px;align-items:center;gap:8px;min-height:38px}
+.row label{font-size:14px}
+.row output{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--mute)}
+input[type=range]{width:100%;accent-color:var(--em);height:28px}
+input[type=color]{width:44px;height:32px;border:1px solid var(--line);border-radius:6px;background:none;padding:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:36px;padding:6px 11px;border-radius:18px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:13px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sw{display:flex;align-items:center;justify-content:space-between;min-height:40px;gap:10px}
+.sw input{width:20px;height:20px;accent-color:var(--em)}
+select,textarea,.txt{width:100%;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:9px 10px}
+textarea{min-height:110px;resize:vertical;font-size:14px;line-height:1.45}
+.parts{list-style:none;margin:0;padding:0;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.parts li{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px}
+.parts li:last-child{border:0}
+.parts i{width:14px;height:14px;border-radius:3px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.2)}
+.parts span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.parts input{accent-color:var(--em);width:18px;height:18px}
+.dims{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.dims div{background:var(--card);border-radius:8px;padding:8px;text-align:center}
+.dims b{display:block;font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dims small{color:var(--mute)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.ai-out{border-left:3px solid var(--em);padding-left:10px}
+.row .num{width:72px;font-size:16px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--card);text-align:right;justify-self:end}
+.row:has(.num){grid-template-columns:118px minmax(0,1fr) 76px}
+.cres{display:none;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}.cres.on{display:flex}.cres label{font-size:13px;color:var(--mute)}.cres .num{width:84px;font-size:16px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--card);text-align:right}
+.arprev{display:flex;align-items:center;gap:12px;margin:8px 0}
+.arbox{flex:none;width:96px;height:96px;display:grid;place-items:center;background:var(--card);border-radius:8px}
+.arbox span{display:grid;place-items:center;background:var(--em);color:#fff;font-size:11px;font-weight:700;border-radius:3px;white-space:nowrap;overflow:hidden}
+@media(max-width:900px){.panel{border-left:0;border-top:1px solid var(--line)}.pane{overflow:visible}}
+</style>
+  <aside class="panel">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-t="model" aria-selected="true">Model</button>
+      <button role="tab" data-t="cam" aria-selected="false">Kamera</button>
+      <button role="tab" data-t="light" aria-selected="false">Światło</button>
+      <button role="tab" data-t="render" aria-selected="false">Render</button>
+      <button role="tab" data-t="ai" aria-selected="false">Styl AI</button>
+    </div>
+
+    <div class="pane on" id="p-model">
+      <h3>Wymiary złożenia</h3>
+      <div class="dims" id="dims"></div>
+      <div class="sw"><label for="zup">Oś Z skierowana w górę (CAD)</label><input type="checkbox" id="zup" checked></div>
+      <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="unit">Jednostka pliku</label><select id="unit"><option value="1">milimetry</option><option value="10">centymetry</option><option value="1000">metry</option><option value="25.4">cale</option></select></div>
+      <p class="hint" id="loadInfo"></p>
+      <h3>Materiał</h3>
+      <div class="chips" id="matChips"></div>
+      <div class="row"><label for="metal">Metaliczność</label><input type="range" id="metal" min="0" max="1" step="0.01"><output for="metal"></output></div>
+      <div class="row"><label for="rough">Chropowatość</label><input type="range" id="rough" min="0" max="1" step="0.01"><output for="rough"></output></div>
+      <div class="sw"><label for="edges">Pokaż krawędzie</label><input type="checkbox" id="edges"></div>
+      <h3>Części (<span id="pcount">0</span>)</h3>
+      <ul class="parts" id="parts"></ul>
+    </div>
+
+    <div class="pane" id="p-cam">
+      <h3>Rzutowanie</h3>
+      <div class="chips" id="projChips">
+        <button data-p="persp">Perspektywa</button><button data-p="iso">Izometria</button><button data-p="dim">Dimetria</button><button data-p="ortho">Ortogonalny</button>
+      </div>
+      <h3>Obiektyw</h3>
+      <div class="row"><label for="focal">Ogniskowa</label><input type="range" id="focal" min="12" max="200" step="1"><output for="focal"></output></div>
+      <div class="chips" id="focalChips"><button data-f="24">24 mm</button><button data-f="35">35 mm</button><button data-f="50">50 mm</button><button data-f="85">85 mm</button><button data-f="135">135 mm</button></div>
+      <p class="hint">Krótka ogniskowa wzmacnia perspektywę, długa ją spłaszcza. Kamera odsuwa się tak, by model zawsze mieścił się w kadrze.</p>
+      <div class="row"><label for="fill">Wypełnienie kadru</label><input type="range" id="fill" min="0.5" max="1.4" step="0.01"><output for="fill"></output></div>
+      <h3>Format kadru</h3>
+      <div class="chips" id="arChips"><button data-a="1">1:1</button><button data-a="1.3333">4:3</button><button data-a="1.5">3:2</button><button data-a="1.7778">16:9</button><button data-a="0.5625">9:16</button></div>
+      <div class="sw"><label for="spin">Obrót automatyczny (gramofon)</label><input type="checkbox" id="spin"></div>
+    </div>
+
+    <div class="pane" id="p-light">
+      <h3>Ustawienie studia</h3>
+      <div class="chips" id="lightChips"></div>
+      <h3>Ogólne</h3>
+      <div class="row"><label for="expo">Jasność</label><input type="range" id="expo" min="0.2" max="2.5" step="0.01"><output for="expo"></output></div>
+      <div class="row"><label for="env">Odbicia otoczenia</label><input type="range" id="env" min="0" max="2" step="0.01"><output for="env"></output></div>
+      <h3>Światło główne (softbox)</h3>
+      <div class="row"><label for="key">Moc</label><input type="range" id="key" min="0" max="6" step="0.05"><output for="key"></output></div>
+      <div class="row"><label for="kaz">Kierunek</label><input type="range" id="kaz" min="-180" max="180" step="1"><output for="kaz"></output></div>
+      <div class="row"><label for="kel">Wysokość</label><input type="range" id="kel" min="5" max="90" step="1"><output for="kel"></output></div>
+      <div class="row"><label for="ktemp">Temperatura</label><input type="range" id="ktemp" min="2700" max="9000" step="100"><output for="ktemp"></output></div>
+      <h3>Światło wypełniające</h3>
+      <div class="row"><label for="fillL">Moc</label><input type="range" id="fillL" min="0" max="3" step="0.05"><output for="fillL"></output></div>
+      <div class="row"><label for="fillAz">Kierunek</label><input type="range" id="fillAz" min="-180" max="180" step="1"><output for="fillAz"></output></div>
+      <div class="row"><label for="fillEl">Wysokość</label><input type="range" id="fillEl" min="0" max="90" step="1"><output for="fillEl"></output></div>
+      <div class="sw"><label for="fillCol">Kolor (filtr)</label><input type="color" id="fillCol"></div>
+      <h3>Światło kontrowe (kontra)</h3>
+      <div class="row"><label for="rim">Moc</label><input type="range" id="rim" min="0" max="6" step="0.05"><output for="rim"></output></div>
+      <div class="row"><label for="rimAz">Kierunek</label><input type="range" id="rimAz" min="-180" max="180" step="1"><output for="rimAz"></output></div>
+      <div class="row"><label for="rimEl">Wysokość</label><input type="range" id="rimEl" min="0" max="90" step="1"><output for="rimEl"></output></div>
+      <div class="sw"><label for="rimCol">Kolor (filtr)</label><input type="color" id="rimCol"></div>
+      <h3>Softbox górny</h3>
+      <div class="row"><label for="top">Moc</label><input type="range" id="top" min="0" max="5" step="0.05"><output for="top"></output></div>
+      <h3>Cienie</h3>
+      <div class="sw"><label for="shOn">Rzucaj cienie</label><input type="checkbox" id="shOn"></div>
+      <div class="row"><label for="shSoft">Miękkość (wielkość softboxów)</label><input type="range" id="shSoft" min="0" max="20" step="0.5"><output for="shSoft"></output></div>
+      <div class="row"><label for="shOp">Gęstość</label><input type="range" id="shOp" min="0" max="1" step="0.01"><output for="shOp"></output></div>
+      <h3>Tło</h3>
+      <div class="sw"><label for="bg">Kolor tła</label><input type="color" id="bg"></div>
+      <div class="sw"><label for="grad">Winieta (gradient)</label><input type="checkbox" id="grad"></div>
+    </div>
+
+    <div class="pane" id="p-render">
+      <h3>Fotorealistyczny ray-tracing</h3>
+      <div class="sw"><label for="pt">Włącz path tracing</label><input type="checkbox" id="pt"></div>
+      <p class="hint">Śledzenie ścieżek światła daje prawdziwe odbicia, miękkie cienie od softboxów i światło odbite. Obraz wyostrza się z każdą próbką. Obracanie kamery zaczyna liczenie od nowa.</p>
+      <h3>Jakość</h3>
+      <div class="chips" id="qChips"><button data-q="draft">Szkic</button><button data-q="std">Standard</button><button data-q="high">Wysoka</button></div>
+      <div class="row"><label for="ptMax">Liczba próbek</label><input type="range" id="ptMax" min="16" max="400" step="8"><input class="num" type="number" id="ptMaxN" min="1" max="100000" step="1" inputmode="numeric" aria-label="Liczba próbek – wpisz wartość"></div>
+      <p class="hint">Suwak sięga 400. Większą liczbę, np. 2000, wpisz w polu obok.</p>
+      <div class="acts"><button class="btn" id="pauseBtn2">Zatrzymaj</button><button class="btn pri" id="saveBtn2">Zapisz obecny obraz</button></div>
+      <h3>Renderowanie adaptacyjne</h3>
+      <div class="sw"><label for="adapt">Pomijaj fragmenty, które osiągnęły próg szumu</label><input type="checkbox" id="adapt"></div>
+      <div class="row"><label for="noise">Próg szumu</label><input type="range" id="noise" min="0.3" max="8" step="0.1"><output for="noise"></output></div>
+      <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="adInt">Przeliczaj maskę</label><select id="adInt"><option value="auto">automatycznie (coraz rzadziej)</option><option value="8">co 8 próbek</option><option value="16">co 16 próbek</option><option value="32">co 32 próbki</option><option value="64">co 64 próbki</option><option value="128">co 128 próbek</option></select></div>
+      <div class="sw"><label for="cmapOn">Pokaż mapę zbieżności</label><input type="checkbox" id="cmapOn"></div>
+      <p class="hint">Co kilkanaście próbek obraz dzielony jest na kwadraty 16×16 px i dla każdego szacowany jest szum. Gotowe kwadraty przestają być liczone, a moc idzie tylko tam, gdzie wciąż jest ziarno. Render kończy się, gdy cały obraz osiągnie próg albo limit próbek. Niższy próg oznacza czystszy obraz i dłuższy czas. Na telefonie dobrze sprawdza się 2–4%. Mapa zbieżności oznacza ukończone kwadraty na zielono i znika po zakończeniu renderu. Częstsze przeliczanie maski szybciej wyłącza gotowe fragmenty, ale samo trochę kosztuje i ocenia szum mniej pewnie.</p>
+      <h3>Renderuj i zapisz</h3>
+      <label for="jobName" class="hint" style="display:block;margin:0 0 4px">Nazwa pliku</label>
+      <input class="txt" id="jobName" placeholder="render" autocomplete="off">
+      <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="jobRes">Rozdzielczość</label><select id="jobRes"><option value="screen">Jak na ekranie</option><option value="1920">1920 px (Full HD)</option><option value="2560">2560 px</option><option value="3840">3840 px (4K)</option><option value="custom">Własna…</option></select></div>
+      <div class="cres" id="cres"><label for="jobW">Szerokość</label><input class="num" type="number" id="jobW" min="64" max="8192" inputmode="numeric"><span>×</span><label for="jobH">Wysokość</label><input class="num" type="number" id="jobH" min="64" max="8192" inputmode="numeric"><span>px</span></div>
+      <div class="arprev"><div class="arbox" id="arBox"><span id="arTxt"></span></div><p class="hint" id="resInfo" style="margin:0"></p></div>
+      <div class="acts"><button class="btn pri" id="jobBtn">Renderuj i zapisz</button></div>
+      <p class="hint">Ekran zostaje zablokowany nakładką i nie wygasa w trakcie renderu. Po zakończeniu obraz zapisuje się pod podaną nazwą, a telefon znów może się wygasić. Render kończy się po limicie próbek albo po osiągnięciu progu szumu.</p>
+      <div class="row"><label for="bounces">Odbicia światła</label><input type="range" id="bounces" min="1" max="12" step="1"><output for="bounces"></output></div>
+      <h3>Głębia ostrości</h3>
+      <div class="chips" id="fChips"><button data-s="0">Wyłączona</button><button data-s="0.95">f/0.95</button><button data-s="1.4">f/1.4</button><button data-s="2.8">f/2.8</button><button data-s="5.6">f/5.6</button><button data-s="11">f/11</button></div>
+      <div class="acts" style="margin:4px 0 8px"><button class="btn" id="pickBtn2">Wskaż punkt ostrości</button><button class="btn" id="pickReset">Środek modelu</button></div>
+      <div class="row"><label for="focus">Korekta ostrości</label><input type="range" id="focus" min="-1" max="1" step="0.02"><output for="focus"></output></div>
+      <div class="row"><label for="blur">Wzmocnienie rozmycia</label><input type="range" id="blur" min="1" max="60" step="1"><output for="blur"></output></div>
+      <h3>Kształt bokeh</h3>
+      <div class="chips" id="bChips"><button data-b="0">Okrągły</button><button data-b="5">5 listków</button><button data-b="6">6 listków</button><button data-b="8">8 listków</button></div>
+      <p class="hint">Punkt ostrości wskazujesz w zwykłym podglądzie, bez ray-tracingu: przycisk ◎ przy kadrze, potem dotknij części. Zielony okrąg pokazuje, gdzie jest ostrość. Przy ×1 rozmycie odpowiada prawdziwemu aparatowi i rzeczywistej wielkości złożenia. Większe wzmocnienie daje efekt makro i miniatury. Głębia ostrości działa w perspektywie.</p>
+      <h3>Podłoga studia</h3>
+      <div class="row"><label for="gloss">Połysk podłogi</label><input type="range" id="gloss" min="0" max="1" step="0.01"><output for="gloss"></output></div>
+      <p class="hint">Kolor podłogi i tła ustawiasz w zakładce Światło. Wyłączenie cieni usuwa podłogę.</p>
+    </div>
+
+    <div class="pane" id="p-ai">
+      <h3>Styl wizualizacji</h3>
+      <div class="chips" id="styleChips"></div>
+      <h3>Opis obiektu</h3>
+      <input class="txt" id="obj" placeholder="np. zespół napędu z kołem zębatym">
+      <h3>Otoczenie</h3>
+      <select id="scene">
+        <option value="studio">Studio, bezszwowe tło</option>
+        <option value="workshop">Warsztat / hala produkcyjna</option>
+        <option value="desk">Biurko inżyniera</option>
+        <option value="outdoor">Plener, naturalne światło</option>
+        <option value="abstract">Abstrakcyjna przestrzeń</option>
+      </select>
+      <h3>Generator obrazu</h3>
+      <select id="gen">
+        <option value="mj">Midjourney</option>
+        <option value="sd">Stable Diffusion / Flux + ControlNet</option>
+        <option value="gpt">ChatGPT / DALL·E</option>
+        <option value="ff">Adobe Firefly</option>
+      </select>
+      <h3>Dodatkowe uwagi</h3>
+      <input class="txt" id="extra" placeholder="np. lekka mgiełka, logo niewidoczne">
+      <h3>Prompt</h3>
+      <div class="ai-out">
+        <textarea id="prompt" spellcheck="false" aria-label="Prompt"></textarea>
+        <h3>Negatywny prompt</h3>
+        <textarea id="neg" spellcheck="false" aria-label="Negatywny prompt" style="min-height:64px"></textarea>
+        <p class="hint" id="aiNote">Prompt składa się na żywo z ustawień kamery, światła i stylu.</p>
+      </div>
+      <div class="acts">
+        <button class="btn pri" id="aiBtn" hidden>Dopracuj z Claude (widzi render)</button>
+        <button class="btn" id="copyBtn">Kopiuj prompt</button>
+        <button class="btn" id="png2">Render PNG</button>
+        <button class="btn" id="depthBtn">Mapa głębi</button>
+      </div>
+      <p class="hint">Render i mapa głębi służą jako obraz referencyjny (img2img) lub wejście ControlNet Depth, dzięki czemu AI zachowa geometrię złożenia.</p>
+    </div>
+  </aside>
+</main>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;z-index:40;padding:16px}
+.modal.on{display:grid}
+.modal div{background:var(--bg);border-radius:12px;padding:16px;max-width:min(900px,100%);max-height:90vh;overflow:auto}
+.modal img{max-width:100%;display:block;border-radius:6px;margin:10px 0}
+</style>
+<style>
+.jobov{position:fixed;inset:0;background:rgba(4,20,13,.88);z-index:30;display:none;align-items:center;justify-content:center;padding:16px;touch-action:none;overflow:auto}
+.jprev{display:block;width:100%;height:auto;max-height:52vh;object-fit:contain;margin:10px 0 6px;border-radius:6px;background:#888}
+.jobov.on{display:flex}
+.jobov .box{background:var(--bg);border-radius:12px;padding:16px 18px;width:min(640px,100%);box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.jobov h2{margin:0 0 4px;font-size:20px;line-height:1.2}
+.jobov .st{font-size:14px;color:var(--mute);margin:2px 0;font-variant-numeric:tabular-nums}
+.jobov .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0}
+.jobov .bar i{display:block;height:100%;width:0;background:var(--em);transition:width .3s}
+.jobov .warn{font-size:13px;background:var(--pink);color:light-dark(#5a1d2c,#ffd6e0);padding:6px 9px;border-radius:6px;margin-top:8px;display:none}
+</style>
+<div class="jobov" id="jobOv" role="dialog" aria-modal="true" aria-labelledby="jobT"><div class="box">
+  <h2 id="jobT">Renderowanie…</h2>
+  <canvas id="jobPrev" class="jprev" aria-label="Podgląd renderu"></canvas>
+  <div class="st" id="jobS1"></div><div class="st" id="jobS2"></div><div class="st" id="jobS3"></div>
+  <div class="bar"><i id="jobB"></i></div>
+  <div class="warn" id="jobW"></div>
+  <div class="acts"><button class="btn pri" id="jobNow">Zakończ i zapisz teraz</button><button class="btn" id="jobCancel">Anuluj</button><button class="btn pri" id="jobSave" hidden>Zapisz ponownie</button><button class="btn" id="jobClose" hidden>Zamknij</button></div>
+</div></div>
+<div class="modal" id="ask" role="dialog" aria-modal="true" aria-labelledby="askT"><div style="width:min(460px,100%)">
+  <b id="askT" style="font-size:18px">Brakuje plików</b>
+  <p id="askP" class="hint" style="margin:6px 0 8px"></p>
+  <ul id="askL" style="margin:0 0 12px;padding-left:20px;font-size:14px;max-height:180px;overflow:auto;overflow-wrap:anywhere"></ul>
+  <div class="acts"><button class="btn pri" id="askPick">Wybierz pliki…</button><button class="btn" id="askSkip">Pomiń</button></div>
+  <input id="moreIn" type="file" multiple accept="image/*,.tga,.dds,.mtl,.bin,.zip" hidden>
+</div></div>
+<div class="modal" id="modal"><div><b>Kliknij obraz prawym przyciskiem (lub przytrzymaj), aby go zapisać.</b><img id="modalImg" alt="Wygenerowany obraz"><button class="btn" id="modalX">Zamknij</button></div></div>
+
+<script src="occt-import-js.js"></script>
+<script src="nosleep-media.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.8/build/index.module.js","three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.23/build/index.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),frame=$('frame'),stage=$('stage');
+
+/* ---------- stan ---------- */
+const DEF={proj:'persp',focal:50,fill:0.9,ar:1.5,spin:false,zup:true,mat:'orig',metal:0.25,rough:0.4,edges:false,
+  light:'studio',expo:1,env:0.6,key:2.2,kaz:40,kel:50,ktemp:5600,fillL:0.6,fillAz:-70,fillEl:15,fillCol:'#ffffff',rim:1.4,rimAz:-160,rimEl:35,rimCol:'#e4ecff',top:0,shOn:true,shSoft:6,shOp:0.35,bg:'#eceef0',grad:true,
+  style:'photo',obj:'',scene:'studio',gen:'mj',extra:'',pt:false,ptQ:'std',ptMax:256,bounces:6,fstop:0,focus:0,gloss:0.15,blur:1,blades:0,adapt:true,noise:3,cmap:false,jobName:'',jobRes:'screen',jobW:2400,jobH:1600,adInt:'auto'};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem('stepai')||'{}'))}catch(e){}
+S.pt=false;
+const save=()=>{try{localStorage.setItem('stepai',JSON.stringify({...S,pt:false}))}catch(e){}};
+
+const LB={expo:1,env:0.6,key:2.2,kaz:40,kel:50,ktemp:5600,fillL:0.6,fillAz:-70,fillEl:15,fillCol:'#ffffff',rim:1.4,rimAz:-160,rimEl:35,rimCol:'#e4ecff',top:0,shOn:true,shSoft:6,shOp:0.35,bg:'#eceef0',grad:true};
+const LP={
+  studio:{n:'Softbox studyjny'},
+  three:{n:'Klasyczne 3-punktowe',key:2.6,kaz:45,kel:40,fillL:0.9,fillAz:-45,fillEl:20,rim:2.2,rimAz:180,rimEl:45,shSoft:5},
+  high:{n:'High-key (biel)',expo:1.2,env:1.1,key:1.5,kaz:30,kel:65,ktemp:6000,fillL:1.1,rim:0.6,top:1.2,shSoft:12,shOp:0.18,bg:'#ffffff',grad:false},
+  top:{n:'Softbox górny (stół)',key:0.7,kel:60,fillL:0.4,rim:0.9,top:3,shSoft:14,shOp:0.3,bg:'#f2f2f0'},
+  window:{n:'Okno boczne',env:0.4,key:3.2,kaz:90,kel:22,ktemp:6300,fillL:0.15,fillAz:-90,rim:0.3,shSoft:18,shOp:0.4,bg:'#e9e6e0'},
+  low:{n:'Low-key dramatyczny',expo:0.95,env:0.12,key:3.4,kaz:75,kel:28,ktemp:5200,fillL:0.08,rim:3.2,rimAz:-150,shSoft:2,shOp:0.65,bg:'#16181b'},
+  rembr:{n:'Rembrandt',expo:1,env:0.15,key:3.2,kaz:55,kel:45,ktemp:4800,fillL:0.12,fillAz:-60,rim:0.6,shSoft:3,shOp:0.6,bg:'#2a2826'},
+  sil:{n:'Sylwetka (kontra)',expo:1.1,env:0.05,key:0.25,fillL:0.05,rim:5,rimAz:180,rimEl:20,rimCol:'#ffffff',shSoft:4,shOp:0.5,bg:'#0e0f11'},
+  warm:{n:'Ciepły zachód',expo:1.05,env:0.35,key:3,kaz:-70,kel:18,ktemp:3200,fillL:0.25,fillAz:110,rim:2.2,rimAz:110,rimCol:'#9ac4ff',shSoft:4,shOp:0.5,bg:'#2c241f'},
+  tech:{n:'Chłodny techniczny',expo:1.05,env:0.8,key:2,kaz:20,kel:55,ktemp:8000,fillL:0.7,rim:1.8,shSoft:8,shOp:0.3,bg:'#dde6ee'},
+  neon:{n:'Neon dwukolorowy',expo:1.1,env:0.08,key:0.4,ktemp:6500,fillL:1.8,fillAz:-95,fillEl:10,fillCol:'#ff2bd6',rim:3.2,rimAz:140,rimEl:20,rimCol:'#00e5ff',shSoft:6,shOp:0.5,bg:'#0b0b14'},
+  flat:{n:'Płaskie (bez cieni)',expo:1.1,env:1.3,key:0.8,kaz:0,kel:70,ktemp:6000,fillL:1.2,rim:0.3,top:0.8,shOn:false,shSoft:10,shOp:0,bg:'#f4f4f4',grad:false}};
+const LIGHTS=Object.fromEntries(Object.entries(LP).map(([k,v])=>[k,{...LB,...v}]));
+const MATS={orig:{n:'Kolory z pliku'},clay:{n:'Glina',c:'#e9e4dc',m:0,r:0.85},alu:{n:'Aluminium',c:'#c7ccd2',m:1,r:0.32},
+  chrome:{n:'Chrom',c:'#eef0f3',m:1,r:0.06},steel:{n:'Stal szczotkowana',c:'#9aa0a6',m:1,r:0.45},black:{n:'Czarny plastik',c:'#1c1d1f',m:0,r:0.5},
+  white:{n:'Biała ceramika',c:'#f6f6f3',m:0,r:0.2},brass:{n:'Mosiądz',c:'#c9a24b',m:1,r:0.28}};
+const STYLES={
+  photo:{n:'Fotorealizm produktowy',p:'photorealistic studio product photograph of {o}, {m}, crisp machined details, physically accurate reflections, ultra sharp focus, high dynamic range, commercial catalog quality'},
+  clay:{n:'Render z gliny',p:'clean clay render of {o}, monochrome matte white material, soft ambient occlusion, minimal studio, architectural model aesthetic'},
+  blue:{n:'Blueprint',p:'technical blueprint drawing of {o}, crisp white linework on deep cyan blueprint paper, dimension lines, construction grid, engineering annotations'},
+  patent:{n:'Rysunek patentowy',p:'vintage patent drawing of {o}, black ink line art on white paper, fine cross hatching, numbered callouts, 19th century engraving style'},
+  sketch:{n:'Szkic markerem',p:'industrial design marker sketch of {o}, loose confident linework, grey copic marker shading, colored highlights, designer sketchbook page'},
+  water:{n:'Akwarela',p:'delicate watercolor illustration of {o}, soft washes, ink outlines, paper texture, gentle color bleeding'},
+  vector:{n:'Ilustracja izometryczna',p:'flat vector isometric illustration of {o}, clean geometric shapes, limited palette, subtle gradients, infographic style'},
+  cyber:{n:'Cyberpunk neon',p:'cinematic render of {o} in a cyberpunk setting, neon magenta and cyan rim lights, wet reflective surfaces, volumetric haze'},
+  cut:{n:'Przekrój techniczny',p:'technical cutaway illustration of {o}, sectioned view showing internal parts, hatched cut faces, exploded detail callouts, engineering manual style'},
+  cine:{n:'Filmowy, ciemny',p:'moody cinematic hero shot of {o}, dramatic chiaroscuro lighting, deep shadows, subtle film grain, anamorphic look'}};
+const SCENES={studio:'on a seamless studio backdrop',workshop:'in a modern machine workshop, blurred industrial background',desk:"on an engineer's desk with drawings and calipers, shallow depth of field",outdoor:'outdoors in natural daylight, softly blurred landscape',abstract:'floating in an abstract minimal space'};
+
+/* ---------- renderer i scena ---------- */
+const renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
+renderer.debug.onShaderError=(gl,prog,vs,fs)=>{console.error('Shader error',gl.getProgramInfoLog(prog),gl.getShaderInfoLog(fs));if(typeof ptOn!=='undefined'&&ptOn)setTimeout(()=>{setPT(false);busy(true,'Ten telefon nie potrafi uruchomić shadera ray-tracingu. Wrócono do podglądu.',0);setTimeout(()=>busy(false),5000);},0);};
+const scene=new THREE.Scene();scene.backgroundRotation=new THREE.Euler();scene.environmentRotation=new THREE.Euler();scene.backgroundIntensity=1;scene.environmentIntensity=1;
+const pmrem=new THREE.PMREMGenerator(renderer);
+const roomEnv=pmrem.fromScene(new RoomEnvironment(renderer),0.04).texture;scene.environment=roomEnv;
+
+let persp=new THREE.PerspectiveCamera(30,1.5,0.01,200);persp.filmGauge=36;
+const ortho=new THREE.OrthographicCamera(-1,1,1,-1,0.01,200);
+let cam=persp;
+const controls=new OrbitControls(persp,cv);
+controls.enableDamping=true;controls.dampingFactor=0.08;controls.autoRotateSpeed=1.2;
+
+const hemi=new THREE.HemisphereLight(0xffffff,0x888888,0.3);scene.add(hemi);
+const key=new THREE.DirectionalLight(0xffffff,2);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);key.shadow.bias=-0.0004;key.shadow.normalBias=0.01;
+Object.assign(key.shadow.camera,{left:-3.5,right:3.5,top:3.5,bottom:-3.5,near:0.1,far:20});
+scene.add(key,key.target);
+const fillL=new THREE.DirectionalLight(0xffffff,0.6);scene.add(fillL);
+const rim=new THREE.DirectionalLight(0xffffff,1.4);scene.add(rim);
+const topL=new THREE.DirectionalLight(0xffffff,0);scene.add(topL);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.ShadowMaterial({opacity:0.35}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+
+const orient=new THREE.Group();scene.add(orient);
+let model=new THREE.Group();orient.add(model);
+let parts=[];          // {name,mesh,cols:[Color],edges}
+let unitScale=1,center=new THREE.Vector3(0,0.5,0),radius=1,sizeMM=new THREE.Vector3();
+
+/* ---------- pomocnicze ---------- */
+function kelvin(k){const t=k/100;let r,g,b;
+  r=t<=66?255:329.7*Math.pow(t-60,-0.1332);
+  g=t<=66?99.47*Math.log(t)-161.12:288.12*Math.pow(t-60,-0.0755);
+  b=t>=66?255:t<=19?0:138.5*Math.log(t-10)-305.04;
+  const c=v=>Math.min(255,Math.max(0,v))/255;return new THREE.Color(c(r),c(g),c(b));}
+function dirFrom(az,el){const a=THREE.MathUtils.degToRad(az),e=THREE.MathUtils.degToRad(el);
+  return new THREE.Vector3(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e));}
+function bgTexture(hex){
+  if(!S.grad)return new THREE.Color(hex);
+  const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');
+  const base=new THREE.Color(hex),hi=base.clone().lerp(new THREE.Color(1,1,1),0.35),lo=base.clone().multiplyScalar(0.55);
+  const gr=g.createRadialGradient(256,200,20,256,256,380);
+  gr.addColorStop(0,'#'+hi.getHexString());gr.addColorStop(0.55,hex);gr.addColorStop(1,'#'+lo.getHexString());
+  g.fillStyle=gr;g.fillRect(0,0,512,512);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;}
+
+/* ---------- przykładowe złożenie ---------- */
+function demo(){
+  const g=new THREE.Group(),add=(geo,col,name)=>{const m=new THREE.Mesh(geo,new THREE.MeshPhysicalMaterial({color:col}));m.name=name;g.add(m);return m;};
+  const plate=new THREE.Shape();plate.moveTo(-80,-70);plate.lineTo(80,-70);plate.lineTo(80,70);plate.lineTo(-80,70);plate.lineTo(-80,-70);
+  for(const[x,y]of[[-65,-55],[65,-55],[65,55],[-65,55]]){const h=new THREE.Path();h.absarc(x,y,5,0,Math.PI*2,true);plate.holes.push(h);}
+  const pg=new THREE.ExtrudeGeometry(plate,{depth:10,bevelEnabled:true,bevelThickness:1,bevelSize:1,bevelSegments:2,curveSegments:24});
+  pg.rotateX(-Math.PI/2);pg.translate(0,1,0);add(pg,'#8e99a4','Płyta podstawy');
+  const blk=new THREE.Shape();blk.moveTo(-30,0);blk.lineTo(30,0);blk.lineTo(30,40);blk.absarc(0,40,30,0,Math.PI,false);blk.lineTo(-30,0);
+  const bh=new THREE.Path();bh.absarc(0,40,11,0,Math.PI*2,true);blk.holes.push(bh);
+  for(const z of[-62,38]){const bg=new THREE.ExtrudeGeometry(blk,{depth:24,bevelEnabled:true,bevelThickness:1,bevelSize:1,bevelSegments:2,curveSegments:32});
+    bg.translate(0,13,z);add(bg,'#2b4c7e',z<0?'Oprawa łożyska A':'Oprawa łożyska B');}
+  const sh=new THREE.CylinderGeometry(10,10,190,48);sh.rotateX(Math.PI/2);sh.translate(0,53,0);add(sh,'#c9ccd1','Wałek');
+  const gear=new THREE.Shape(),N=24;
+  for(let i=0;i<N;i++){const a0=i/N*Math.PI*2,s=Math.PI*2/N;
+    const pts=[[34,a0],[39,a0+s*0.22],[39,a0+s*0.48],[34,a0+s*0.7]];
+    pts.forEach(([r,a],j)=>{const x=Math.cos(a)*r,y=Math.sin(a)*r;(i===0&&j===0)?gear.moveTo(x,y):gear.lineTo(x,y);});}
+  gear.closePath();const gh=new THREE.Path();gh.absarc(0,0,10,0,Math.PI*2,true);gear.holes.push(gh);
+  for(let i=0;i<6;i++){const p=new THREE.Path(),a=i/6*Math.PI*2;p.absarc(Math.cos(a)*22,Math.sin(a)*22,4.5,0,Math.PI*2,true);gear.holes.push(p);}
+  const gg=new THREE.ExtrudeGeometry(gear,{depth:16,bevelEnabled:true,bevelThickness:0.8,bevelSize:0.8,bevelSegments:1,curveSegments:16});
+  gg.translate(0,53,-8);add(gg,'#c8a24a','Koło zębate z24');
+  for(const z of[-30,22]){const c=new THREE.CylinderGeometry(15,15,8,40);c.rotateX(Math.PI/2);c.translate(0,53,z+4);add(c,'#3b3f45','Pierścień osadczy');}
+  const pul=new THREE.LatheGeometry([[10,-7],[25,-7],[25,-5],[18,0],[25,5],[25,7],[10,7]].map(([x,y])=>new THREE.Vector2(x,y)),64);
+  pul.rotateX(Math.PI/2);pul.translate(0,53,80);add(pul,'#b5392d','Koło pasowe');
+  for(const[x,z]of[[-65,-55],[65,-55],[65,55],[-65,55]]){const b=new THREE.CylinderGeometry(7.5,7.5,6,6);b.translate(x,15,z);add(b,'#232427','Śruba M8');}
+  g.rotation.x=Math.PI/2; // zbudowane w Y-góra; po obrocie "Z w górę" wraca do pionu
+  return g;}
+
+/* ---------- ładowanie modelu ---------- */
+function setModel(g,name){
+  orient.remove(model);model.traverse(o=>{if(o.geometry)o.geometry.dispose();});
+  model=g;parts=[];
+  const inner=new THREE.Group();inner.add(g);model=inner;orient.add(model);
+  g.updateMatrixWorld(true);
+  g.traverse(o=>{if(!o.isMesh)return;o.castShadow=o.receiveShadow=true;
+    const mats=Array.isArray(o.material)?o.material:[o.material];
+    parts.push({name:o.name||'Część '+(parts.length+1),mesh:o,cols:mats.map(m=>m.color.clone()),orig:mats.map(m=>({map:m.map||null,em:m.emissiveMap||null,rough:m.roughness,metal:m.metalness,own:!!m.userData.own})),edges:null});});
+  $('obj').placeholder=name?'np. '+name:'np. zespół napędu z kołem zębatym';
+  focusPt=null;layout();applyMat();renderParts();fit();updatePrompt();if(ptOn){applyLight();ptRebuild();}}
+
+function layout(){
+  orient.rotation.x=S.zup?-Math.PI/2:0;model.scale.setScalar(1);model.position.set(0,0,0);
+  orient.updateMatrixWorld(true);
+  const b=new THREE.Box3().setFromObject(model),sz=b.getSize(new THREE.Vector3());
+  const mx=Math.max(sz.x,sz.y,sz.z)||1;unitScale=2/mx;
+  // rozmiar w jednostkach pliku (mm) w osiach świata
+  sizeMM.copy(sz);
+  model.scale.setScalar(unitScale);orient.updateMatrixWorld(true);
+  const b2=new THREE.Box3().setFromObject(model),c=b2.getCenter(new THREE.Vector3());
+  // przesunięcie w przestrzeni świata -> przelicz na lokalne orient
+  const off=new THREE.Vector3(-c.x,-b2.min.y,-c.z);
+  const inv=new THREE.Matrix4().copy(orient.matrixWorld).invert();
+  const lo=off.clone().applyMatrix4(new THREE.Matrix4().extractRotation(inv));
+  model.position.copy(lo);orient.updateMatrixWorld(true);
+  const b3=new THREE.Box3().setFromObject(model);
+  center=b3.getCenter(new THREE.Vector3());radius=b3.getBoundingSphere(new THREE.Sphere()).radius;
+  renderDims();
+  hud();}
+
+let occtP=null;
+function occt(){
+  if(occtP)return occtP;
+  occtP=(async()=>{
+    busy(true,'Pobieranie silnika OpenCascade…',0);
+    const r=await fetch('occt-import-js.wasm');if(!r.ok)throw new Error('Nie udało się pobrać silnika ('+r.status+')');
+    const total=+r.headers.get('Content-Length')||7604031,rd=r.body.getReader(),ch=[];let n=0;
+    for(;;){const{done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;busy(true,`Pobieranie silnika OpenCascade… ${(n/1048576).toFixed(1)} / ${(total/1048576).toFixed(1)} MB`,n/total);}
+    const buf=new Uint8Array(n);let o=0;for(const c of ch){buf.set(c,o);o+=c.length;}
+    return window.occtimportjs({wasmBinary:buf.buffer});})();
+  occtP.catch(()=>{occtP=null;});return occtP;}
+
+function renderDims(){$('dims').innerHTML=[['X',sizeMM.x],['Y',sizeMM.z],['Z',sizeMM.y]].map(([a,v])=>{v*=fileUnit;return `<div><b>${v.toFixed(v<100?1:0)}</b><small>${a} · mm</small></div>`}).join('');}
+async function loadCad(name,data){
+  const ext=name.split('.').pop().toLowerCase();
+    const lib=await occt();
+    busy(true,`Analiza ${name} (${(data.length/1048576).toFixed(1)} MB)…`,1);
+    await new Promise(r=>setTimeout(r,60));
+    const prm={linearUnit:'millimeter',linearDeflectionType:'bounding_box_ratio',linearDeflection:0.0015,angularDeflection:0.35};
+    const res=ext==='iges'||ext==='igs'?lib.ReadIgesFile(data,prm):ext==='brep'||ext==='brp'?lib.ReadBrepFile(data,prm):lib.ReadStepFile(data,prm);
+    if(!res||!res.success||!res.meshes.length)throw new Error('Plik nie zawiera geometrii lub jest uszkodzony.');
+    const g=new THREE.Group();
+    res.meshes.forEach((m,i)=>{
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(m.attributes.position.array,3));
+      if(m.attributes.normal)geo.setAttribute('normal',new THREE.Float32BufferAttribute(m.attributes.normal.array,3));
+      geo.setIndex(new THREE.Uint32BufferAttribute(Uint32Array.from(m.index.array),1));
+      if(!m.attributes.normal)geo.computeVertexNormals();
+      const base=m.color?new THREE.Color(...m.color):new THREE.Color('#a9b0b8');
+      let mat;
+      const fc=(m.brep_faces||[]).filter(f=>f.color);
+      if(fc.length){
+        const key=c=>c.map(v=>v.toFixed(3)).join(),map=new Map();mat=[new THREE.MeshPhysicalMaterial({color:base})];map.set('base',0);
+        for(const bf of m.brep_faces){const k=bf.color?key(bf.color):'base';
+          if(!map.has(k)){map.set(k,mat.length);mat.push(new THREE.MeshPhysicalMaterial({color:new THREE.Color(...bf.color)}));}
+          geo.addGroup(bf.first*3,(bf.last-bf.first+1)*3,map.get(k));}
+      }else mat=new THREE.MeshPhysicalMaterial({color:base});
+      const mesh=new THREE.Mesh(geo,mat);mesh.name=m.name||('Część '+(i+1));g.add(mesh);});
+    return g;}
+
+/* ---------- OBJ (+MTL, tekstury), FBX, ZIP ---------- */
+let matTouched=false,fileUnit=1,blobUrls=[];
+const extOf=n=>n.split('.').pop().toLowerCase(),baseOf=n=>n.split(/[\\/]/).pop().toLowerCase();
+const IMG={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp'};
+const CAD=['step','stp','iges','igs','brep','brp'];
+async function loadFiles(list,prev){
+  const files=[...(list||[])];if(!files.length&&!prev)return;
+  try{
+    busy(true,'Wczytywanie plików…',0.05);
+    let entries=prev?[...prev.entries]:[],zipped=false;
+    for(const f of files){
+      if(extOf(f.name)==='zip'){zipped=true;busy(true,`Rozpakowywanie ${f.name}…`,0.15);
+        const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+        const z=unzipSync(new Uint8Array(await f.arrayBuffer()));
+        for(const [p,d] of Object.entries(z)){if(p.endsWith('/')||/(^|\/)__MACOSX\//.test(p)||/(^|\/)\._/.test(p)||!d.length)continue;entries.push({name:p,data:d});}}
+      else entries.push({name:f.name,file:f});}
+    const size=e=>e.data?e.data.length:e.file.size;
+    const pick=ex=>entries.filter(e=>ex.includes(extOf(e.name))).sort((a,b)=>size(b)-size(a))[0];
+    const main=(prev&&entries.find(e=>e.name===prev.main))||pick(CAD)||pick(['glb','gltf'])||pick(['fbx'])||pick(['obj']);
+    if(!main)throw new Error('Nie znaleziono pliku STEP, IGES, OBJ, FBX, GLB ani glTF'+(zipped?' w archiwum.':'.'));
+    const bytes=async e=>e.data||new Uint8Array(await e.file.arrayBuffer());
+    const byName=n=>{const k=baseOf(n);return entries.find(e=>baseOf(e.name)===k);};
+    const ext=extOf(main.name),name=baseOf(main.name).replace(/\.[^.]+$/,'');
+    const ctx={entries,main:main.name};
+    let g,info='',unit=1,zup=true;const missing=new Set();
+    if(CAD.includes(ext)){g=await loadCad(main.name,await bytes(main));info='Format CAD, wymiary w milimetrach.';}
+    else{
+      busy(true,'Przygotowanie tekstur…',0.3);
+      blobUrls.forEach(u=>URL.revokeObjectURL(u));blobUrls=[];
+      const urls=new Map();let nTex=0;
+      for(const e of entries){if(e===main)continue;const x=extOf(e.name),k=baseOf(e.name);if(urls.has(k))continue;
+        let blob=null;
+        if(IMG[x])blob=e.file||new Blob([e.data],{type:IMG[x]});
+        else if(x==='tga')blob=await tgaToPng(await bytes(e));
+        if(blob){const u=URL.createObjectURL(blob);urls.set(k,u);blobUrls.push(u);nTex++;}}
+      const man=new THREE.LoadingManager();
+      man.setURLModifier(u=>{if(/^(blob|data):/.test(u))return u;let k=u;try{k=decodeURIComponent(u)}catch(e){}k=baseOf(k.split('?')[0]);
+        const hit=urls.get(k)||urls.get(k.replace(/\.[^.]+$/,'.png'));if(!hit)missing.add(k);return hit||u;});
+      man.addHandler(/\.(tga|dds)$/i,new THREE.TextureLoader(man));
+      man.onError=u=>{missing.add(baseOf(String(u)));};
+      busy(true,`Analiza ${main.name}…`,0.5);await new Promise(r=>setTimeout(r,40));
+      if(ext==='obj'){
+        const [{OBJLoader},{MTLLoader}]=await Promise.all([import('three/addons/loaders/OBJLoader.js'),import('three/addons/loaders/MTLLoader.js')]);
+        const txt=new TextDecoder().decode(await bytes(main));
+        const ol=new OBJLoader(man),lib=(txt.match(/^mtllib\s+(.+)$/m)||[])[1];
+        const mtlE=(lib&&byName(lib.trim()))||entries.find(e=>extOf(e.name)==='mtl');
+        if(mtlE){const mc=new MTLLoader(man).parse(new TextDecoder().decode(await bytes(mtlE)),'');mc.preload();ol.setMaterials(mc);}
+        else if(lib)missing.add(baseOf(lib.trim()));
+        g=ol.parse(txt);unit=1000;zup=false;
+        info=`OBJ${mtlE?' + '+baseOf(mtlE.name):''}, tekstur: ${nTex}.`;
+      }else if(ext==='fbx'){
+        const {FBXLoader}=await import('three/addons/loaders/FBXLoader.js');
+        const b=await bytes(main);
+        g=new FBXLoader(man).parse(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');unit=10;zup=false;
+        info=`FBX, tekstur dołączonych: ${nTex}.`;
+      }else{
+        // glTF / GLB: zewnętrzne bufory (.bin) pakowane do jednego GLB w pamięci, tekstury przez mapę nazw
+        const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
+        const raw=await bytes(main);const r=await gltfPack(raw,ext,async uri=>{const e=byName(uri);return e?await bytes(e):null;});
+        if(r.missing.length){r.missing.forEach(m=>missing.add(m));
+          busy(false);$('loadInfo').textContent=`${main.name}: czekam na brakujące pliki.`;askMissing([...missing],ctx,true);return;}
+        const gl=new GLTFLoader(man);
+        try{const {MeshoptDecoder}=await import('three/addons/libs/meshopt_decoder.module.js');gl.setMeshoptDecoder(MeshoptDecoder);}catch(e){}
+        const req=(r.json.extensionsRequired||[]);
+        if(req.includes('KHR_draco_mesh_compression')||req.includes('KHR_texture_basisu'))throw new Error('Ten plik używa kompresji Draco/KTX2, której ta przeglądarka modeli nie obsługuje. Wyeksportuj GLB bez kompresji.');
+        const cib=window.createImageBitmap;let gltf;
+        try{window.createImageBitmap=undefined;  // wymusza ładowanie tekstur przez <img>, bez fetch
+          const pr=new Promise((res,rej)=>gl.parse(r.glb,'',res,rej));window.createImageBitmap=cib;gltf=await pr;}
+        finally{window.createImageBitmap=cib;}
+        g=gltf.scene||gltf.scenes[0];unit=1000;zup=false;
+        const nImg=(r.json.images||[]).length,ext_=(r.json.images||[]).filter(i=>i.uri&&!/^data:/.test(i.uri)).length;
+        info=`${ext.toUpperCase()}, obrazów w modelu: ${nImg}${ext_?` (z osobnych plików: ${ext_})`:''}.`;}
+      const rm=[];g.traverse(o=>{if(o.isLight||o.isCamera)rm.push(o);});rm.forEach(o=>o.parent&&o.parent.remove(o));
+      g.traverse(o=>{if(!o.isMesh)return;
+        if(!o.geometry.attributes.normal)o.geometry.computeVertexNormals();
+        o.material=Array.isArray(o.material)?o.material.map(toPhys):toPhys(o.material);});
+      man.onLoad=()=>{applyMat();if(ptOn&&ptr)ptr.updateMaterials();};}
+    fileUnit=unit;$('unit').value=String(unit);
+    S.zup=zup;$('zup').checked=zup;matTouched=false;S.mat='orig';
+    $('loadInfo').textContent=info;
+    setModel(g,name);syncUI();
+    $('note').hidden=true;busy(false);
+    // brakujące tekstury i pliki zgłaszane są synchronicznie przez loadery albo chwilę później przez błędy obrazów
+    setTimeout(()=>{if(missing.size){$('loadInfo').textContent=info+' Brakuje: '+[...missing].slice(0,6).join(', ')+(missing.size>6?'…':'');askMissing([...missing],ctx,false);}},700);
+  }catch(e){console.error(e);busy(true,'Błąd: '+(e.message||e),0);setTimeout(()=>busy(false),5000);}}
+let askCtx=null;
+function askMissing(list,ctx,required){
+  askCtx=ctx;const esc=t=>t.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('askT').textContent=required?'Model potrzebuje dodatkowych plików':'Brakuje plików tekstur';
+  $('askP').textContent=required?'Bez nich modelu nie da się wczytać. Wybierz je z urządzenia (możesz zaznaczyć kilka naraz albo wskazać ZIP).':'Model wczytano, ale odwołuje się do plików, których nie wybrano. Wskaż je teraz, a model wczyta się ponownie z teksturami.';
+  $('askL').innerHTML=list.slice(0,30).map(n=>`<li>${esc(n)}</li>`).join('')+(list.length>30?`<li>…i ${list.length-30} kolejnych</li>`:'');
+  $('askSkip').textContent=required?'Anuluj':'Pomiń';$('ask').classList.add('on');}
+$('askPick').onclick=()=>$('moreIn').click();
+$('askSkip').onclick=()=>{$('ask').classList.remove('on');askCtx=null;};
+$('moreIn').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';if(!f.length||!askCtx)return;$('ask').classList.remove('on');const c=askCtx;askCtx=null;loadFiles(f,c);});
+async function gltfPack(raw,ext,getUri){
+  // zwraca {glb:ArrayBuffer,json,missing:[]}; łączy wszystkie bufory w jeden chunk BIN
+  let json,bin=null;
+  if(ext==='glb'){const dv=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);if(dv.getUint32(0,true)!==0x46546C67)throw new Error('To nie jest prawidłowy plik GLB.');
+    let o=12;while(o<raw.byteLength){const len=dv.getUint32(o,true),type=dv.getUint32(o+4,true),chunk=raw.subarray(o+8,o+8+len);
+      if(type===0x4E4F534A)json=JSON.parse(new TextDecoder().decode(chunk));else if(type===0x004E4942)bin=chunk;o+=8+len;}}
+  else json=JSON.parse(new TextDecoder().decode(raw));
+  const buffers=json.buffers||[],missing=[],bufs=[];
+  for(let i=0;i<buffers.length;i++){const b=buffers[i];
+    if(b.uri===undefined){bufs[i]=bin||new Uint8Array(b.byteLength||0);continue;}
+    if(/^data:/.test(b.uri)){const d=atob(b.uri.split(',')[1]||'');const u=new Uint8Array(d.length);for(let k=0;k<d.length;k++)u[k]=d.charCodeAt(k);bufs[i]=u;continue;}
+    let n=b.uri;try{n=decodeURIComponent(n)}catch(e){}const u=await getUri(n);if(!u){missing.push(baseOf(n));continue;}bufs[i]=u;}
+  if(missing.length)return {missing,json};
+  if(ext==='glb'&&buffers.every(b=>b.uri===undefined))return {glb:raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength),json,missing};
+  const offs=[];let total=0;bufs.forEach((b,i)=>{total=Math.ceil(total/4)*4;offs[i]=total;total+=b.length;});
+  const binAll=new Uint8Array(Math.ceil(total/4)*4);bufs.forEach((b,i)=>binAll.set(b,offs[i]));
+  for(const bv of json.bufferViews||[]){const mo=bv.extensions&&bv.extensions.EXT_meshopt_compression;
+    if(mo){mo.byteOffset=(mo.byteOffset||0)+offs[mo.buffer];mo.buffer=0;}
+    bv.byteOffset=(bv.byteOffset||0)+(offs[bv.buffer||0]||0);bv.buffer=0;}
+  json.buffers=[{byteLength:binAll.length}];
+  let js=new TextEncoder().encode(JSON.stringify(json));const jl=Math.ceil(js.length/4)*4;
+  const out=new Uint8Array(12+8+jl+8+binAll.length),dv=new DataView(out.buffer);
+  dv.setUint32(0,0x46546C67,true);dv.setUint32(4,2,true);dv.setUint32(8,out.length,true);
+  dv.setUint32(12,jl,true);dv.setUint32(16,0x4E4F534A,true);out.fill(0x20,20,20+jl);out.set(js,20);
+  const bo=20+jl;dv.setUint32(bo,binAll.length,true);dv.setUint32(bo+4,0x004E4942,true);out.set(binAll,bo+8);
+  return {glb:out.buffer,json,missing};}
+function toPhys(m){
+  if(!m)return new THREE.MeshPhysicalMaterial({color:0xcccccc});
+  if(m.isMeshPhysicalMaterial){m.side=THREE.DoubleSide;m.userData.own=true;return m;}
+  const p=new THREE.MeshPhysicalMaterial({color:m.color?m.color.clone():new THREE.Color(0xcccccc),map:m.map||null,normalMap:m.normalMap||null,
+    bumpMap:m.bumpMap||null,bumpScale:m.bumpScale??1,emissive:m.emissive?m.emissive.clone():new THREE.Color(0),emissiveMap:m.emissiveMap||null,
+    alphaMap:m.alphaMap||null,aoMap:m.aoMap||null,roughnessMap:m.roughnessMap||null,metalnessMap:m.metalnessMap||null,
+    transparent:!!m.transparent||m.opacity<1,opacity:m.opacity??1,side:THREE.DoubleSide,vertexColors:!!m.vertexColors,alphaTest:m.alphaTest||0});
+  if(m.normalScale)p.normalScale.copy(m.normalScale);if(m.emissiveIntensity!=null)p.emissiveIntensity=m.emissiveIntensity;
+  if(m.isMeshStandardMaterial){p.roughness=m.roughness;p.metalness=m.metalness;}
+  else{const sh=m.shininess??30;p.roughness=Math.min(1,Math.sqrt(2/(sh+2))*1.2);p.metalness=0;}
+  p.name=m.name||'';p.userData.own=true;return p;}
+async function tgaToPng(u8){
+  try{const {TGALoader}=await import('three/addons/loaders/TGALoader.js');
+    const t=new TGALoader().parse(u8.buffer.slice(u8.byteOffset,u8.byteOffset+u8.byteLength));
+    const c=document.createElement('canvas');c.width=t.width;c.height=t.height;const g=c.getContext('2d'),im=g.createImageData(t.width,t.height);
+    const rows=t.height,rl=t.width*4;for(let y=0;y<rows;y++){const sy=t.flipY?rows-1-y:y;im.data.set(t.data.subarray(sy*rl,sy*rl+rl),y*rl);}
+    g.putImageData(im,0,0);return await new Promise(r=>c.toBlob(r,'image/png'));}catch(e){console.warn('TGA',e);return null;}}
+$('unit').addEventListener('change',e=>{fileUnit=+e.target.value;renderDims();if(ptOn)ptSettings();});
+
+/* ---------- materiały, części, krawędzie ---------- */
+function applyMat(){
+  const p=MATS[S.mat];
+  for(const pt of parts){const mats=Array.isArray(pt.mesh.material)?pt.mesh.material:[pt.mesh.material];
+    mats.forEach((m,i)=>{const o=pt.orig[i]||{},og=S.mat==='orig';m.color.copy(p.c?new THREE.Color(p.c):pt.cols[i]);
+      m.map=og?o.map:null;m.emissiveMap=og?o.em:null;
+      if(og&&o.own&&!matTouched){m.metalness=o.metal;m.roughness=o.rough;}else{m.metalness=S.metal;m.roughness=S.rough;}
+      m.clearcoat=S.mat==='white'||S.mat==='black'?0.6:0;m.envMapIntensity=1;m.needsUpdate=true;});
+    if(S.edges&&!pt.edges){pt.edges=new THREE.LineSegments(new THREE.EdgesGeometry(pt.mesh.geometry,28),new THREE.LineBasicMaterial({color:0x111111,transparent:true,opacity:0.55}));pt.mesh.add(pt.edges);}
+    if(pt.edges)pt.edges.visible=S.edges&&!ptOn;}
+  renderParts();if(ptOn&&ptr)ptr.updateMaterials();}
+function renderParts(){
+  $('pcount').textContent=parts.length;
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  $('parts').innerHTML=parts.slice(0,400).map((p,i)=>{const m=Array.isArray(p.mesh.material)?p.mesh.material[0]:p.mesh.material;
+    return `<li><i style="background:#${m.color.getHexString()}"></i><span title="${esc(p.name)}">${esc(p.name)}</span><input type="checkbox" data-i="${i}" ${p.mesh.visible?'checked':''} aria-label="Widoczność: ${esc(p.name)}"></li>`}).join('')+(parts.length>400?`<li><span>…i ${parts.length-400} kolejnych</span></li>`:'');}
+$('parts').addEventListener('change',e=>{const i=e.target.dataset.i;if(i!=null){parts[i].mesh.visible=e.target.checked;if(ptOn)ptRebuild();}});
+
+/* ---------- kamera ---------- */
+let viewDir=dirFrom(35,25);
+function aspect(){return S.ar;}
+function fit(dir){
+  if(dir)viewDir.copy(dir).normalize();
+  else if(cam===persp||cam===ortho){viewDir.copy(cam.position).sub(controls.target);if(viewDir.lengthSq()<1e-6)viewDir=dirFrom(35,25);viewDir.normalize();}
+  const P=S.proj;
+  if(P==='iso')viewDir=dirFrom(45,35.264);
+  if(P==='dim')viewDir=dirFrom(45,20.705);
+  const r=radius/S.fill;
+  if(P==='persp'){
+    const vf=2*Math.atan(24/(2*S.focal));persp.fov=THREE.MathUtils.radToDeg(vf);
+    const hf=2*Math.atan(Math.tan(vf/2)*aspect()),f=Math.min(vf,hf);
+    const d=r/Math.sin(f/2);persp.near=Math.max(0.01,d-radius*3);persp.far=d+radius*6;
+    persp.position.copy(center).addScaledVector(viewDir,d);cam=persp;
+  }else{
+    const h=r*1.02;ortho.top=h;ortho.bottom=-h;ortho.left=-h*aspect();ortho.right=h*aspect();
+    if(aspect()<1){ortho.left=-r;ortho.right=r;ortho.top=r/aspect();ortho.bottom=-r/aspect();}
+    ortho.zoom=1;ortho.near=0.01;ortho.far=radius*20;
+    ortho.position.copy(center).addScaledVector(viewDir,radius*8);cam=ortho;}
+  cam.updateProjectionMatrix();
+  controls.object=cam;controls.target.copy(center);cam.lookAt(center);
+  controls.enableRotate=!(P==='iso'||P==='dim');controls.update();hud();if(ptOn&&ptr){setPause(false);applyPTCam();if(cycloAim())ptRebuild();else ptr.setCamera(cam);}}
+const VIEWS={iso:null,front:dirFrom(0,0.01),right:dirFrom(90,0.01),top:new THREE.Vector3(0,1,0.0001),q:dirFrom(35,25)};
+$('views').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;
+  if(v==='focus'){startPick();return;}
+  if(v==='iso'){S.proj='iso';syncUI();fit();return;}
+  if(v==='fit'){fit();return;}
+  if(S.proj==='iso'||S.proj==='dim'){S.proj=v==='q'?'persp':'ortho';syncUI();}
+  fit(VIEWS[v]);});
+
+/* ---------- światło ---------- */
+let lastBg='';
+function applyLight(){
+  renderer.toneMappingExposure=S.expo;scene.environmentIntensity=S.env;
+  for(const p of parts){const ms=Array.isArray(p.mesh.material)?p.mesh.material:[p.mesh.material];ms.forEach(m=>m.envMapIntensity=S.env);}
+  const R=6,c=center;
+  key.intensity=S.key;key.color.copy(kelvin(S.ktemp));key.position.copy(c).addScaledVector(dirFrom(S.kaz,S.kel),R);key.target.position.copy(c);
+  fillL.intensity=S.fillL;fillL.color.set(S.fillCol);fillL.position.copy(c).addScaledVector(dirFrom(S.fillAz,S.fillEl),R);
+  rim.intensity=S.rim;rim.color.set(S.rimCol);rim.position.copy(c).addScaledVector(dirFrom(S.rimAz,S.rimEl),R);
+  topL.intensity=S.top;topL.position.copy(c).add(new THREE.Vector3(0.001,R,0.001));
+  hemi.intensity=0.15+S.fillL*0.15;
+  key.castShadow=S.shOn;floor.visible=S.shOn;floor.material.opacity=S.shOp;key.shadow.radius=Math.max(1,S.shSoft);
+  key.shadow.blurSamples=16;
+  if(ptOn){ptLights();return;}
+  const bk=S.bg+S.grad;if(bk!==lastBg){lastBg=bk;if(scene.background&&scene.background.isTexture)scene.background.dispose();scene.background=bgTexture(S.bg);}
+  frame.style.background=S.bg;}
+
+/* ---------- prompt ---------- */
+function lightWords(){
+  const L=S.expo>1.25?'bright high-key exposure':S.expo<0.8?'low-key underexposed mood':'balanced exposure';
+  const k=S.ktemp<4000?'warm tungsten key light':S.ktemp>7000?'cool bluish key light':'neutral daylight key light';
+  const sh=!S.shOn?'no cast shadows, flat even lighting':S.shSoft>9?'very soft diffused contact shadows':S.shSoft<3?'hard crisp shadows':'soft studio shadows';
+  const sat=h=>new THREE.Color(h).getHSL({}).s;
+  const gel=[S.fillL>0.3&&sat(S.fillCol)>0.35?'#'+S.fillCol.slice(1)+' colored fill gel':'',S.rim>0.5&&sat(S.rimCol)>0.35?'#'+S.rimCol.slice(1)+' colored rim gel':'',S.top>1?'large overhead softbox':''].filter(Boolean).join(', ');
+  const rimw=S.rim>2?', strong rim light outlining the silhouette':S.rim>0.8?', subtle rim light':'';
+  const side=Math.abs(S.kaz)>60?'side-lit':'front three-quarter lit';
+  return `large softbox ${side}, ${k}, ${L}${rimw}, ${sh}`+(gel?', '+gel:'')+(ptOn&&S.fstop?`, shallow depth of field at f/${S.fstop}, creamy bokeh`:'');}
+function camWords(){
+  if(S.proj==='iso')return 'true isometric orthographic projection, 30 degree axes, no perspective distortion';
+  if(S.proj==='dim')return 'dimetric orthographic projection, no perspective distortion';
+  if(S.proj==='ortho')return 'orthographic technical view, no perspective distortion';
+  const f=S.focal,t=f<=28?'wide-angle lens, strong perspective':f<=60?'natural perspective':f<=110?'portrait telephoto lens, compressed perspective':'long telephoto lens, very flat perspective';
+  return `shot on a ${f}mm lens, ${t}, camera at ${Math.round(elev())} degree elevation`;}
+function elev(){const d=new THREE.Vector3().copy(cam.position).sub(controls.target).normalize();return THREE.MathUtils.radToDeg(Math.asin(d.y));}
+function arStr(){const t={1:'1:1',1.3333:'4:3',1.5:'3:2',1.7778:'16:9',0.5625:'9:16'}[S.ar];if(t)return t;
+  let best=[1,1],be=9;for(let d=1;d<=32;d++){const n=Math.round(S.ar*d),e=Math.abs(n/d-S.ar);if(n>0&&e<be-1e-9){be=e;best=[n,d];}if(e<0.002)break;}return best[0]+':'+best[1];}
+function colorName(){const c=new THREE.Color(S.bg),l=c.getHSL({}).l;return l>0.85?'white':l<0.2?'near-black':l<0.45?'dark grey':'light grey';}
+function updatePrompt(){
+  const st=STYLES[S.style],o=(S.obj||$('obj').placeholder.replace(/^np\. /,'')||'a mechanical assembly');
+  const m=S.mat==='orig'?'original part colors and materials':({clay:'matte clay material',alu:'anodized aluminium',chrome:'polished chrome',steel:'brushed steel',black:'black injection-molded plastic',white:'glossy white ceramic',brass:'polished brass'})[S.mat];
+  const scn=S.scene==='studio'?`on a seamless ${colorName()} studio backdrop`:SCENES[S.scene];
+  let p=`${st.p.replace('{o}',o).replace('{m}',m)}, ${scn}, ${camWords()}, ${lightWords()}`;
+  if(ptOn)p+=', path-traced global illumination, realistic light bounce and reflections';
+  if(S.extra.trim())p+=', '+S.extra.trim();
+  const ar=arStr();
+  if(S.gen==='mj')p+=` --ar ${ar} --style raw --v 7`;
+  else if(S.gen==='sd')p+=`. Use the attached depth map with ControlNet Depth (weight 0.8) and the render as img2img reference (denoise 0.55), aspect ${ar}`;
+  else if(S.gen==='gpt')p=`Using the attached render as an exact shape reference, create an image: ${p}. Keep the geometry, proportions and camera angle identical. Aspect ratio ${ar}.`;
+  else p+=`. Use the attached render as Structure reference (high strength), aspect ${ar}`;
+  $('prompt').value=p;
+  $('neg').value='deformed geometry, extra parts, missing parts, warped edges, melted surfaces, text, watermark, logo, blurry, lowres, noisy, distorted perspective'+(S.style==='photo'?', cartoon, illustration':'');}
+
+/* ---------- eksport ---------- */
+let downloads=null,sample=null;
+function snap(w,depth){
+  const ow=cv.clientWidth,oh=cv.clientHeight,opr=renderer.getPixelRatio();
+  const W=w,H=Math.round(w/S.ar);
+  renderer.setPixelRatio(1);renderer.setSize(W,H,false);setCamAspect(W/H);
+  let prevBg,prevO;
+  if(depth){prevBg=scene.background;prevO=scene.overrideMaterial;scene.background=new THREE.Color(0);floor.visible=false;if(ptFloor)ptFloor.visible=false;
+    const d=cam.position.distanceTo(center);depthMat.uniforms.near.value=Math.max(0.001,d-radius*1.05);depthMat.uniforms.far.value=d+radius*1.05;
+    scene.overrideMaterial=depthMat;parts.forEach(p=>p.edges&&(p.edges.visible=false));}
+  renderer.render(scene,cam);
+  const url=cv.toDataURL('image/png');
+  if(depth){scene.background=prevBg;scene.overrideMaterial=prevO;floor.visible=S.shOn;if(ptFloor)ptFloor.visible=true;parts.forEach(p=>p.edges&&(p.edges.visible=S.edges&&!ptOn));}
+  renderer.setPixelRatio(opr);renderer.setSize(ow,oh,false);setCamAspect(ow/oh);renderer.render(scene,cam);
+  return url;}
+const depthMat=new THREE.ShaderMaterial({uniforms:{near:{value:1},far:{value:10}},
+  vertexShader:'varying float vz;void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);vz=-mv.z;gl_Position=projectionMatrix*mv;}',
+  fragmentShader:'uniform float near;uniform float far;varying float vz;void main(){float d=clamp((vz-near)/(far-near),0.0,1.0);gl_FragColor=vec4(vec3(1.0-d),1.0);}'});
+function toBlob(u){const[h,d]=u.split(','),b=atob(d),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return new Blob([a],{type:h.slice(5,h.indexOf(';'))});}
+async function deliver(url,name){
+  const blob=toBlob(url);
+  if(downloads){try{await downloads.save({filename:name,data:blob});return;}catch(e){if(e&&e.code==='declined')return;}}
+  $('modalImg').src=url;$('modal').classList.add('on');}
+$('modalX').onclick=()=>$('modal').classList.remove('on');
+const fname=s=>'step-ai-'+s+'-'+new Date().toLocaleDateString('sv').replace(/-/g,'')+'.png';
+const shot=w=>ptOn?cv.toDataURL('image/png'):snap(w);
+$('pngBtn').onclick=$('png2').onclick=()=>deliver(shot(2048),fname(ptOn?'raytracing':'render'));
+$('depthBtn').onclick=()=>deliver(snap(1536,true),fname('glebia'));
+$('copyBtn').onclick=async()=>{const t=$('prompt').value+'\n\nNegative: '+$('neg').value;
+  try{await navigator.clipboard.writeText(t);$('copyBtn').textContent='Skopiowano ✓';}catch(e){$('prompt').select();$('copyBtn').textContent='Zaznaczono – skopiuj ręcznie';}
+  setTimeout(()=>$('copyBtn').textContent='Kopiuj prompt',2000);};
+
+$('aiBtn').onclick=async()=>{
+  const btn=$('aiBtn');btn.disabled=true;$('aiNote').textContent='Claude ogląda render i pisze prompt…';
+  try{
+    const lim=await sample.limits().catch(()=>({}));
+    const blob=toBlob(shot(1024));
+    const brief=`You are an expert prompt writer for AI image generators. The attached image is a studio render of a CAD assembly.
+Write ONE improved English prompt for ${$('gen').selectedOptions[0].textContent} that recreates exactly this object, camera angle and composition in the style "${STYLES[S.style].n}" (${STYLES[S.style].p.replace('{o}','the object').replace('{m}','its materials')}).
+Describe the visible parts concretely (shapes, materials, finishes) based on the image. Object name from user: "${S.obj||'unknown'}". Setting: ${S.scene}. Camera: ${camWords()}. Lighting: ${lightWords()}. Extra notes: "${S.extra}". Aspect ratio ${arStr()}.
+Keep the generator-specific suffix from this draft: "${$('prompt').value.slice(-160)}".
+Answer exactly in this format and nothing else:
+PROMPT:
+<prompt>
+NEGATIVE:
+<comma separated negative prompt>`;
+    const r=await sample(brief,{images:lim.images?[blob]:undefined,modelTier:'default',onText:({text})=>{$('aiNote').textContent='Claude pisze… '+text.length+' znaków';}});
+    const t=r.text||'',pi=t.indexOf('PROMPT:'),ni=t.indexOf('NEGATIVE:');
+    if(pi<0)throw{message:'Nieoczekiwana odpowiedź'};
+    $('prompt').value=t.slice(pi+7,ni>0?ni:undefined).trim();if(ni>0)$('neg').value=t.slice(ni+9).trim();
+    $('aiNote').textContent=lim.images?'Prompt dopracowany przez Claude na podstawie renderu.':'Prompt dopracowany przez Claude (bez podglądu obrazu).';
+  }catch(e){$('aiNote').textContent=e&&e.code==='not_granted'?'Brak zgody na użycie Claude.':e&&e.code==='rate_limited'?'Za dużo zapytań – spróbuj za chwilę.':'Nie udało się: '+(e&&e.message||e);}
+  btn.disabled=false;};
+
+
+/* ---------- ray-tracing (three-gpu-pathtracer) ---------- */
+let ptOn=false,ptr=null,PTL=null,ptRig=null,ptKey,ptFill,ptRim,ptTop,ptFloor=null,ptEnv=null,ptPaused=false,picking=false,focusPt=null;
+const QUAL={draft:{max:64,pr:1,b:5},std:{max:256,pr:1.5,b:6},high:{max:1024,pr:2,b:8}};
+function targetPR(){const d=Math.min(devicePixelRatio,2);if(!ptOn)return d;const q=QUAL[S.ptQ];return Math.min(d,q?q.pr:1.5);}
+/* cyklorama: podłoga przechodząca łukiem w ścianę za modelem, nieprzezroczysta (przezroczysta krawędź
+   podłogi dawała w ray-tracingu trwale czarne piksele) */
+function cycloGeo(){
+  const front=40,back=5,r=5,H=40,W=90,prof=[];
+  prof.push([front,0,0,1]);prof.push([-back,0,0,1]);
+  for(let i=1;i<=24;i++){const t=i/24*Math.PI/2;prof.push([-back-r*Math.sin(t),r-r*Math.cos(t),Math.sin(t),Math.cos(t)]);}
+  prof.push([-back-r,H,1,0]);
+  const pos=[],nor=[],idx=[];
+  prof.forEach(([z,y,nz,ny])=>{for(const x of[-W/2,W/2]){pos.push(x,y,z);nor.push(0,ny,nz);}});
+  for(let i=0;i<prof.length-1;i++){const a=i*2,b=a+1,c=a+2,d=a+3;idx.push(a,b,c,b,d,c);}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setIndex(idx);return g;}
+function cycloAim(){if(!ptFloor)return false;const d=cam.position.clone().sub(center),az=Math.atan2(d.x,d.z);
+  ptFloor.position.set(center.x,-0.001,center.z);
+  if(Math.abs(az-ptFloor.rotation.y)>1e-3){ptFloor.rotation.y=az;ptFloor.updateMatrixWorld(true);return true;}return false;}
+function ptBuild(){
+  ptRig=new THREE.Group();
+  ptKey=new THREE.RectAreaLight(0xffffff,1,1,1);ptFill=new THREE.RectAreaLight(0xffffff,1,1,1);ptRim=new THREE.RectAreaLight(0xffffff,1,1,1);ptTop=new THREE.RectAreaLight(0xffffff,1,1,1);
+  ptRig.add(ptKey,ptFill,ptRim,ptTop);
+  ptFloor=new THREE.Mesh(cycloGeo(),new THREE.MeshPhysicalMaterial({color:S.bg,roughness:0.85,side:THREE.DoubleSide}));
+  ptFloor.position.y=-0.001;ptFloor.name='__floor';
+  ptEnv=new PTL.GradientEquirectTexture(128);ptEnv.topColor.set(0xffffff);ptEnv.bottomColor.set(0x3a3a3a);ptEnv.exponent=1.2;ptEnv.update();
+  ptr=new PTL.WebGLPathTracer(renderer);
+  Object.assign(ptr,{dynamicLowRes:true,lowResScale:0.25,minSamples:1,renderDelay:0,fadeDuration:250,filterGlossyFactor:0.5,multipleImportanceSampling:true});
+  ptr.tiles.set(2,2);
+  // osłona przed NaN/Inf: jedna zepsuta próbka (częste na GPU telefonów) zostawiała w pikselu trwałą czarną kropkę
+  const pm=ptr._pathTracer.material;
+  if(pm.fragmentShader.includes('void main() {')&&!pm.fragmentShader.includes('main_pt')){
+    pm.fragmentShader=pm.fragmentShader.replace('void main() {','void main_pt() {')+
+      '\nvoid main(){main_pt();vec4 c_=gl_FragColor;if(any(isnan(c_))||any(isinf(c_))||!(abs(c_.r)<1e19&&abs(c_.g)<1e19&&abs(c_.b)<1e19&&abs(c_.a)<1e19))discard;}\n';
+    pm.needsUpdate=true;}}
+function ptLights(){
+  const c=center,d=4,sz=0.5+S.shSoft*0.13;
+  const place=(L,az,el,w,h,I,col)=>{L.width=w;L.height=h;L.intensity=I*d*d/(w*h);L.color.copy(col);L.position.copy(c).addScaledVector(dirFrom(az,el),d);L.lookAt(c);};
+  place(ptKey,S.kaz,S.kel,sz,sz*1.3,S.key,kelvin(S.ktemp));
+  place(ptFill,S.fillAz,S.fillEl,sz*1.6,sz*1.6,S.fillL,new THREE.Color(S.fillCol));
+  place(ptRim,S.rimAz,S.rimEl,sz*0.45,sz*1.8,S.rim,new THREE.Color(S.rimCol));
+  place(ptTop,0,89.5,sz*2.2,sz*2.2,S.top,new THREE.Color(1,1,1));ptTop.visible=S.top>0;ptFill.visible=S.fillL>0;ptRim.visible=S.rim>0;ptKey.visible=S.key>0;setPause(false);
+  renderer.toneMappingExposure=S.expo;scene.environmentIntensity=S.env*0.7;
+  scene.background=new THREE.Color(S.bg);lastBg='';frame.style.background=S.bg;
+  ptFloor.material.color.set(S.bg);ptFloor.material.roughness=1-S.gloss*0.95;ptFloor.visible=S.shOn;
+  if(ptr){ptr.updateLights();ptr.updateEnvironment();ptr.updateMaterials();}}
+function applyPTCam(){
+  if(!PTL||!(persp instanceof PTL.PhysicalCamera))return;
+  persp.fStop=S.fstop?S.fstop/(unitScale/fileUnit*1000*S.blur):1e9;persp.apertureBlades=S.fstop?S.blades:0;persp.apertureRotation=0.3;
+  const fwd=new THREE.Vector3();persp.getWorldDirection(fwd);
+  const tgt=(focusPt||center).clone().addScaledVector(fwd,S.focus*radius*0.6);
+  // biblioteka liczy ostrość od punktu na płaszczyźnie near wzdłuż promienia – odejmij ten odcinek
+  const v=tgt.clone().sub(persp.position),dist=v.length(),cos=Math.max(0.2,v.normalize().dot(fwd));
+  persp.focusDistance=Math.max(0.001,dist-persp.near/cos);}
+function ptSettings(){
+  if(!ptr)return;const q=QUAL[S.ptQ];
+  if(job)return;
+  ptr.renderScale=1;if(renderer.getPixelRatio()!==targetPR())resize();ptr.bounces=S.bounces;ptr.transmissiveBounces=Math.max(2,S.bounces);
+  if(ptFloor){ptFloor.material.roughness=1-S.gloss*0.95;}
+  if(ptOn){setPause(false);applyPTCam();ptr.updateCamera();ptr.updateMaterials();ptr.reset();}}
+function ptRebuild(){
+  if(!ptr)return;cycloAim();busy(true,'Budowanie sceny do ray-tracingu…',0.7);
+  setPause(false);setTimeout(()=>{try{ptr.setScene(scene,cam);ptr.reset();}catch(e){console.error(e);}busy(false);},40);}
+async function setPT(on){
+  if(on===ptOn)return;
+  if(on){
+    try{
+      busy(true,'Ładowanie silnika ray-tracingu…',0.3);
+      PTL=PTL||await import('three-gpu-pathtracer');
+      const gl=renderer.getContext();if(!gl.getExtension('EXT_color_buffer_float'))throw new Error('ta karta graficzna nie obsługuje tekstur zmiennoprzecinkowych');
+      if(!(persp instanceof PTL.PhysicalCamera)){const pc=new PTL.PhysicalCamera();pc.copy(persp);pc.fStop=1e9;if(cam===persp)cam=pc;persp=pc;controls.object=cam;}
+      if(!ptr)ptBuild();
+      ptOn=true;S.pt=true;
+      scene.remove(floor,key,key.target,fillL,rim,topL,hemi);scene.add(ptRig,ptFloor);
+      parts.forEach(p=>p.edges&&(p.edges.visible=false));
+      scene.environment=ptEnv;ptLights();ptSettings();applyPTCam();
+      cycloAim();
+      busy(true,'Budowanie sceny do ray-tracingu…',0.7);await new Promise(r=>setTimeout(r,40));
+      ptr.setScene(scene,cam);ptr.updateEnvironment();ptr.reset();busy(false);setPause(false);lockControls();$('note').hidden=true;
+    }catch(e){console.error(e);ptOn=false;S.pt=false;ptRestore();busy(true,'Ray-tracing niedostępny: '+(e.message||e),0);setTimeout(()=>busy(false),4500);}
+  }else{ptOn=false;S.pt=false;ptRestore();}
+  lockControls();resize();hud();syncUI();save();}
+function lockControls(){controls.enabled=!ptOn;controls.autoRotate=S.spin&&!ptOn;$('ptbar').classList.toggle('on',ptOn);if(!ptOn)setPick(false);}
+function ptRestore(){
+  if(ptRig)scene.remove(ptRig,ptFloor);scene.add(floor,key,key.target,fillL,rim,topL,hemi);setPick(false);
+  scene.environment=roomEnv;lastBg='';applyMat();applyLight();}
+$('ptBtn').onclick=()=>setPT(!ptOn);
+$('pt').addEventListener('change',e=>setPT(e.target.checked));
+$('qChips').addEventListener('click',e=>{const q=e.target.dataset.q;if(!q)return;S.ptQ=q;S.ptMax=QUAL[q].max;S.bounces=QUAL[q].b;syncUI();ptSettings();save();});
+$('fChips').addEventListener('click',e=>{const f=e.target.dataset.s;if(f==null)return;S.fstop=+f;syncUI();ptSettings();hud();save();});
+$('bChips').addEventListener('click',e=>{const b=e.target.dataset.b;if(b==null)return;S.blades=+b;syncUI();ptSettings();save();});
+/* pauza i zapis */
+function setPause(v){ptPaused=v;for(const id of['pauseBtn','pauseBtn2'])$(id).textContent=v?'Wznów':'Zatrzymaj';}
+$('pauseBtn').onclick=$('pauseBtn2').onclick=()=>{if(!ptOn){setPT(true);return;}setPause(!ptPaused);};
+$('saveBtn').onclick=$('saveBtn2').onclick=()=>{if(!ptOn){deliver(snap(2048),fname('render'));return;}
+  deliver(cv.toDataURL('image/png'),fname('raytracing-'+Math.floor(ptr.samples)+'spp'));};
+/* wybór punktu ostrości – działa w podglądzie i w ray-tracingu */
+function setPick(v){picking=v;stage.classList.toggle('pick',v);$('pickV').setAttribute('aria-pressed',String(v));
+  controls.enabled=!ptOn&&!v;$('pickBtn2').textContent=v?'Dotknij części w kadrze…':'Wskaż punkt ostrości';}
+function startPick(){if(!picking&&!S.fstop){S.fstop=2.8;syncUI();hud();}
+  if(!picking&&S.proj!=='persp'){S.proj='persp';syncUI();fit();}
+  setPick(!picking);
+  if(picking&&matchMedia('(max-width:900px)').matches)stage.scrollIntoView({behavior:'smooth',block:'start'});}
+$('pickBtn2').onclick=startPick;
+$('pickReset').onclick=()=>{focusPt=null;S.focus=0;syncUI();ptSettings();};
+let downAt=null;const ray=new THREE.Raycaster();
+cv.addEventListener('pointerdown',e=>{downAt=[e.clientX,e.clientY];});
+cv.addEventListener('pointerup',e=>{
+  if(!picking||!downAt||Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1])>10)return;
+  const r=cv.getBoundingClientRect();
+  cam.updateMatrixWorld();model.updateMatrixWorld(true);
+  ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1),cam);
+  const hit=ray.intersectObjects(parts.filter(p=>p.mesh.visible).map(p=>p.mesh),false)[0];
+  if(!hit){$('pickV').animate([{transform:'translateX(-4px)'},{transform:'translateX(4px)'},{transform:'none'}],200);return;}
+  focusPt=hit.point.clone();S.focus=0;setPick(false);syncUI();ptSettings();save();});
+let mk='';
+function updMark(){const m=$('fmark'),on=S.fstop>0&&S.proj==='persp'&&!job;
+  if(!on){if(mk!=='off'){m.style.display='none';mk='off';}return;}
+  const p=(focusPt||center).clone().project(cam),k=p.x.toFixed(4)+','+p.y.toFixed(4);
+  if(k!==mk){m.style.left=((p.x+1)/2*100)+'%';m.style.top=((1-p.y)/2*100)+'%';m.style.display='block';mk=k;}}
+
+/* ---------- próbkowanie adaptacyjne (maska zbieżności 16×16 px) ---------- */
+const AD={w:0,h:0,lrW:0,lrH:0,mW:0,mH:0,lr:[],mk:[],m:0,next:16,frac:0,lastS:0,buf:null,inj:false,ok:true};
+const fsq=new FullScreenQuad();
+const VS='void main(){gl_Position=vec4(position.xy,0.,1.);}';
+const downMat=new THREE.ShaderMaterial({uniforms:{src:{value:null},size:{value:new THREE.Vector2()}},vertexShader:VS,depthTest:false,depthWrite:false,
+  fragmentShader:'uniform sampler2D src;uniform vec2 size;void main(){ivec2 o=ivec2(gl_FragCoord.xy)*4;ivec2 mx=ivec2(size)-1;vec4 s=vec4(0.);for(int y=0;y<4;y++)for(int x=0;x<4;x++)s+=texelFetch(src,min(o+ivec2(x,y),mx),0);gl_FragColor=s/16.;}'});
+const errMat=new THREE.ShaderMaterial({uniforms:{cur:{value:null},prev:{value:null},old:{value:null},lr:{value:new THREE.Vector2()},n:{value:1},m:{value:1},thr:{value:0.015},minS:{value:32}},vertexShader:VS,depthTest:false,depthWrite:false,
+  fragmentShader:`uniform sampler2D cur,prev,old;uniform vec2 lr;uniform float n,m,thr,minS;
+void main(){ivec2 b=ivec2(gl_FragCoord.xy);ivec2 mx=ivec2(lr)-1;float acc=0.;
+ for(int y=0;y<4;y++)for(int x=0;x<4;x++){ivec2 p=min(b*4+ivec2(x,y),mx);vec3 c=texelFetch(cur,p,0).rgb;vec3 q=texelFetch(prev,p,0).rgb;
+  vec3 d=abs(c-q);float l=dot(c,vec3(.2126,.7152,.0722));acc+=max(d.r,max(d.g,d.b))/(l+0.05);}
+ float rel=acc/16.*1.25*sqrt(m/max(n-m,1.))*4.;
+ vec4 o=texelFetch(old,b,0);float below=(rel<thr&&n>=minS)?1.:0.;
+ gl_FragColor=vec4(max(o.r,below*o.g),below,0.,1.);}`});
+const stampMat=new THREE.ShaderMaterial({uniforms:{mask:{value:null}},vertexShader:VS,colorWrite:false,depthWrite:true,depthTest:true,depthFunc:THREE.AlwaysDepth,
+  fragmentShader:'uniform sampler2D mask;void main(){if(texelFetch(mask,ivec2(gl_FragCoord.xy)/16,0).r<0.5)discard;gl_FragDepth=0.0;gl_FragColor=vec4(0.);}'});
+function adOn(){return ptOn&&ptr&&S.adapt&&AD.ok&&!ptr._pathTracer.alpha;}
+/* gotowe kwadraty oznaczane są w buforze głębi celu ray-tracera (głębia 0), a materiał
+   path tracera dostaje test LESS – GPU pomija je bez zmiany shadera i bez dodatkowej tekstury */
+function clearDepth(rt){const cur=renderer.getRenderTarget();renderer.setRenderTarget(rt);renderer.state.buffers.depth.setMask(true);renderer.clear(false,true,false);renderer.setRenderTarget(cur);}
+function adHook(){
+  if(AD.inj)return;AD.inj=true;
+  for(const pr of[ptr._pathTracer,ptr._lowResPathTracer]){if(!pr)continue;const r0=pr.reset.bind(pr);
+    pr.reset=function(){r0();clearDepth(pr._primaryTarget);if(pr===ptr._pathTracer)adReset();};clearDepth(pr._primaryTarget);}}
+function adMode(){if(!ptr)return;const m=ptr._pathTracer.material,f=adOn()?THREE.LessDepth:THREE.LessEqualDepth;if(m.depthFunc!==f){m.depthFunc=f;}}
+function adStep(n){return S.adInt==='auto'?Math.max(16,Math.round(n/4)):+S.adInt;}
+function adReset(){AD.m=0;AD.next=S.adInt==='auto'?16:Math.max(8,+S.adInt);AD.frac=0;AD.lastS=0;
+  if(AD.mk.length){const cc=renderer.getClearColor(new THREE.Color()),ca=renderer.getClearAlpha(),rt=renderer.getRenderTarget();
+    renderer.setClearColor(0,0);for(const t of AD.mk){renderer.setRenderTarget(t);renderer.clear(true,false,false);}renderer.setRenderTarget(rt);renderer.setClearColor(cc,ca);}
+  drawCmap(true);}
+function adAlloc(w,h){
+  for(const t of[...AD.lr,...AD.mk])t.dispose();
+  AD.w=w;AD.h=h;AD.lrW=Math.ceil(w/4);AD.lrH=Math.ceil(h/4);AD.mW=Math.ceil(AD.lrW/4);AD.mH=Math.ceil(AD.lrH/4);
+  const o={type:THREE.HalfFloatType,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:false};
+  AD.lr=[new THREE.WebGLRenderTarget(AD.lrW,AD.lrH,o),new THREE.WebGLRenderTarget(AD.lrW,AD.lrH,o)];
+  const om={type:THREE.UnsignedByteType,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:false};
+  AD.mk=[new THREE.WebGLRenderTarget(AD.mW,AD.mH,om),new THREE.WebGLRenderTarget(AD.mW,AD.mH,om)];
+  AD.buf=new Uint8Array(AD.mW*AD.mH*4);adReset();}
+function adCheck(n){
+  const tg=ptr._pathTracer._primaryTarget,w=tg.width,h=tg.height;
+  if(w!==AD.w||h!==AD.h){adAlloc(w,h);return;}
+  const rt=renderer.getRenderTarget(),ac=renderer.autoClear;
+  try{
+    renderer.autoClear=true;
+    downMat.uniforms.src.value=tg.texture;downMat.uniforms.size.value.set(w,h);
+    fsq.material=downMat;renderer.setRenderTarget(AD.lr[0]);fsq.render(renderer);
+    if(AD.m>0){
+      const U=errMat.uniforms;U.cur.value=AD.lr[0].texture;U.prev.value=AD.lr[1].texture;U.old.value=AD.mk[0].texture;
+      U.lr.value.set(AD.lrW,AD.lrH);U.n.value=n;U.m.value=AD.m;U.thr.value=S.noise/100;U.minS.value=32;
+      fsq.material=errMat;renderer.setRenderTarget(AD.mk[1]);fsq.render(renderer);
+      AD.mk.reverse();
+      // znaczniki głębi dla gotowych kwadratów
+      renderer.autoClear=false;stampMat.uniforms.mask.value=AD.mk[0].texture;fsq.material=stampMat;
+      renderer.setRenderTarget(tg);fsq.render(renderer);
+      renderer.readRenderTargetPixels(AD.mk[0],0,0,AD.mW,AD.mH,AD.buf);
+      let c=0;for(let i=0;i<AD.buf.length;i+=4)if(AD.buf[i]>127)c++;AD.frac=c/(AD.mW*AD.mH);drawCmap();}
+    AD.lr.reverse();AD.m=n;AD.next=n+adStep(n);
+  }catch(e){console.error(e);AD.ok=false;}
+  renderer.setRenderTarget(rt);renderer.autoClear=ac;}
+function adTick(){
+  adHook();adMode();if(!adOn())return;
+  const s=ptr.samples;if(s<AD.lastS)adReset();AD.lastS=s;
+  if(Number.isInteger(s)&&s>=AD.next)adCheck(s);}
+function drawCmapTo(g,w,h){g.drawImage($('cmap'),0,0,w,h);}
+function drawCmap(clear){
+  const c=$('cmap'),show=S.cmap&&ptOn&&adOn()&&!clear&&!ptDone;c.style.display=show?'block':'none';if(!show||!AD.buf)return;
+  if(c.width!==AD.mW||c.height!==AD.mH){c.width=AD.mW;c.height=AD.mH;}
+  const g=c.getContext('2d'),im=g.createImageData(AD.mW,AD.mH);
+  for(let y=0;y<AD.mH;y++)for(let x=0;x<AD.mW;x++){const si=((AD.mH-1-y)*AD.mW+x)*4,di=(y*AD.mW+x)*4;
+    if(AD.buf[si]>127){im.data[di]=0;im.data[di+1]=200;im.data[di+2]=120;im.data[di+3]=110;}}
+  g.putImageData(im,0,0);}
+$('adapt').addEventListener('change',e=>{S.adapt=e.target.checked;save();ptSettings();});
+$('cmapOn').addEventListener('change',e=>{S.cmap=e.target.checked;save();drawCmap();});
+$('adInt').addEventListener('change',e=>{S.adInt=e.target.value;save();if(ptOn)ptSettings();});
+
+/* ---------- renderuj i zapisz (blokada wygaszania ekranu) ---------- */
+let job=null,wake=null,nsVid=null;
+function awakeOn(){
+  let how=null;
+  try{if(!nsVid){nsVid=document.createElement('video');nsVid.setAttribute('playsinline','');nsVid.setAttribute('muted','');nsVid.muted=true;nsVid.loop=true;
+      nsVid.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';
+      for(const[t,src]of[['webm',window.NOSLEEP_MEDIA&&NOSLEEP_MEDIA.webm],['mp4',window.NOSLEEP_MEDIA&&NOSLEEP_MEDIA.mp4]]){if(!src)continue;const so=document.createElement('source');so.src=src;so.type='video/'+t;nsVid.appendChild(so);}
+      document.body.appendChild(nsVid);}
+    const pp=nsVid.play();if(pp)pp.then(()=>{if(job&&!wake)jobWarn('');}).catch(()=>{});}catch(e){}
+  if(navigator.wakeLock)navigator.wakeLock.request('screen').then(l=>{wake=l;if(job)jobWarn('');}).catch(()=>{if(job&&(!nsVid||nsVid.paused))jobWarn('Przeglądarka nie pozwoliła zablokować wygaszania. Nie wyłączaj ekranu do końca renderu.');});
+  else setTimeout(()=>{if(job&&(!nsVid||nsVid.paused))jobWarn('Przeglądarka nie pozwoliła zablokować wygaszania. Nie wyłączaj ekranu do końca renderu.');},1500);}
+function awakeOff(){try{wake&&wake.release();}catch(e){}wake=null;try{nsVid&&nsVid.pause();}catch(e){}}
+function jobWarn(t){const w=$('jobW');w.textContent=t;w.style.display=t?'block':'none';}
+const safeName=()=>{let n=(S.jobName||'').trim().replace(/\.png$/i,'').replace(/[^\p{L}\p{N} ._-]+/gu,'-').replace(/^[.\s-]+|[.\s-]+$/g,'');return(n||'render')+'.png';};
+async function startJob(){
+  if(job)return;awakeOn();
+  if(!ptOn){await setPT(true);if(!ptOn){awakeOff();return;}}
+  setPick(false);
+  const [W,H]=jobSize();
+  const pc=$('jobPrev'),pw=Math.min(640,W),ph=Math.round(pw*H/W);pc.width=pw;pc.height=ph;pc.getContext('2d').clearRect(0,0,pw,ph);
+  job={prevT:0,name:safeName(),W,H,t0:performance.now(),snapT:performance.now(),snap:null,snapS:0,state:'run',blob:null,lastS:0,rateT:performance.now(),rate:0};
+  $('jobT').textContent='Renderowanie…';$('jobNow').hidden=false;$('jobCancel').hidden=false;$('jobSave').hidden=true;$('jobClose').hidden=true;jobWarn('');
+  $('jobOv').classList.add('on');
+  renderer.setPixelRatio(1);renderer.setSize(W,H,false);setCamAspect(W/H);
+  ptr.renderScale=1;const t=Math.max(1,Math.ceil(Math.sqrt(W*H/450000)));ptr.tiles.set(t,t);
+  setPause(false);applyPTCam();ptr.updateCamera();ptr.reset();}
+function jobTick(done){
+  const n=Math.floor(ptr.samples),now=performance.now(),el=(now-job.t0)/1000;
+  if(now-job.rateT>3000){job.rate=(ptr.samples-job.lastS)/((now-job.rateT)/1000);job.lastS=ptr.samples;job.rateT=now;}
+  const ad=adOn(),pS=Math.min(1,n/S.ptMax),pA=ad?AD.frac:0,prog=Math.max(pS,pA);
+  $('jobS1').textContent=`${job.name} · ${job.W}×${job.H} px`;
+  $('jobS2').textContent=`Próbki: ${n} / ${S.ptMax}`+(ad?` · gotowe ${Math.round(AD.frac*100)}% obrazu (próg ${S.noise.toFixed(1)}%)`:'');
+  const eta=job.rate>0?(S.ptMax-ptr.samples)/job.rate:0;
+  $('jobS3').textContent=`Czas: ${fmtT(el)}`+(eta>0&&!done?` · zostało maks. ok. ${fmtT(eta)}`:'');
+  $('jobB').style.width=Math.round(prog*100)+'%';
+  if(now-job.prevT>900||done){job.prevT=now;jobPreview(done);}
+  if(now-job.snapT>90000&&n>0){job.snapT=now;cv.toBlob(b=>{if(b&&job){job.snap=b;job.snapS=n;}},'image/png');}
+  if(done&&job.state==='run')finishJob();}
+function jobPreview(done){const pc=$('jobPrev'),g=pc.getContext('2d');try{g.drawImage(cv,0,0,pc.width,pc.height);
+  if(S.cmap&&adOn()&&!done&&AD.buf&&$('cmap').width){g.imageSmoothingEnabled=false;drawCmapTo(g,pc.width,pc.height);g.imageSmoothingEnabled=true;}}catch(e){}}
+const fmtT=s=>s<60?Math.round(s)+' s':Math.floor(s/60)+' min '+String(Math.round(s%60)).padStart(2,'0')+' s';
+function finishJob(){
+  if(!job||job.state!=='run')return;job.state='saving';setPause(true);
+  $('jobT').textContent='Zapisywanie…';$('jobNow').hidden=true;jobPreview(true);
+  cv.toBlob(async b=>{
+    if(!job)return;job.blob=b;job.state='done';awakeOff();
+    $('jobT').textContent='Gotowe: '+job.name;$('jobB').style.width='100%';$('jobCancel').hidden=true;$('jobSave').hidden=false;$('jobClose').hidden=false;
+    const ok=await saveBlob(b,job.name);
+    jobWarn(ok?'':'Zapis nie doszedł do skutku. Użyj przycisku „Zapisz ponownie”.');},'image/png');}
+async function saveBlob(b,name){
+  if(!b)return false;
+  if(downloads){try{await downloads.save({filename:name,data:b});return true;}catch(e){return false;}}
+  $('modalImg').src=URL.createObjectURL(b);$('modal').classList.add('on');return true;}
+function endJob(){
+  if(!job)return;job=null;awakeOff();$('jobOv').classList.remove('on');
+  resize();ptSettings();ptr.tiles.set(2,2);}
+$('jobBtn').onclick=$('jobBtn2').onclick=()=>startJob();
+$('jobNow').onclick=()=>finishJob();
+$('jobCancel').onclick=()=>endJob();
+$('jobClose').onclick=()=>endJob();
+$('jobSave').onclick=async()=>{if(job&&job.blob){const ok=await saveBlob(job.blob,job.name);jobWarn(ok?'':'Zapis nie doszedł do skutku.');}};
+$('jobName').addEventListener('input',e=>{S.jobName=e.target.value;save();});
+$('jobRes').addEventListener('change',e=>{S.jobRes=e.target.value;if(S.jobRes==='custom')applyCustomAR();resInfo();save();});
+function jobSize(){const r=S.jobRes;
+  if(r==='custom')return[S.jobW,S.jobH];
+  if(r==='screen'){const fw=Math.round(frame.clientWidth*targetPR()),fh=Math.round(fw/S.ar);return[fw,fh];}
+  const L=+r;return S.ar>=1?[L,Math.round(L/S.ar)]:[Math.round(L*S.ar),L];}
+const maxTex=()=>Math.min(8192,renderer.capabilities.maxTextureSize||4096);
+function applyCustomAR(){S.ar=S.jobW/S.jobH;markChips();resize();fit();hud();updatePrompt();}
+function resInfo(){
+  const [W,H]=jobSize(),c=S.jobRes==='custom';$('cres').classList.toggle('on',c);
+  $('jobW').value=S.jobW;$('jobH').value=S.jobH;
+  const b=$('arTxt'),a=W/H,bw=a>=1?84:Math.round(84*a),bh=a>=1?Math.round(84/a):84;b.style.width=bw+'px';b.style.height=bh+'px';b.textContent=arStr();
+  const mp=(W*H/1e6).toFixed(1);
+  $('resInfo').textContent=`Obraz: ${W} × ${H} px (${mp} Mpx), proporcje ${arStr()}.`+(c?' Kadr w podglądzie przyjmuje te same proporcje.':' Proporcje bierze z formatu kadru (zakładka Kamera).')+(W>maxTex()||H>maxTex()?` Uwaga: ta karta graficzna obsługuje najwyżej ${maxTex()} px na bok.`:'');}
+for(const id of['jobW','jobH'])$(id).addEventListener('change',e=>{let v=Math.round(+e.target.value);if(!(v>0))v=id==='jobW'?S.jobW:S.jobH;
+  v=Math.min(maxTex(),Math.max(64,v));S[id]=v;applyCustomAR();resInfo();save();});
+document.addEventListener('visibilitychange',()=>{
+  if(!job||job.state!=='run')return;
+  if(document.hidden){const n=Math.floor(ptr.samples);cv.toBlob(b=>{if(b&&job){job.snap=b;job.snapS=n;}},'image/png');}
+  else awakeOn();});
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();
+  if(job){job.state='lost';$('jobT').textContent='Render przerwany';$('jobNow').hidden=true;$('jobCancel').hidden=true;$('jobClose').hidden=false;
+    if(job.snap){job.blob=job.snap;$('jobSave').hidden=false;$('jobSave').textContent=`Zapisz ostatni stan (${job.snapS} próbek)`;}
+    jobWarn('System przerwał grafikę, zapewne przez wygaszenie ekranu. Odśwież stronę, aby renderować dalej.');}
+  else busy(true,'Utracono kontekst grafiki. Odśwież stronę.',0);});
+
+/* ---------- UI ---------- */
+function chips(id,obj,keyName,cb){
+  const el=$(id);el.innerHTML=Object.entries(obj).map(([k,v])=>`<button data-k="${k}">${v.n}</button>`).join('');
+  el.addEventListener('click',e=>{const k=e.target.dataset.k;if(!k)return;S[keyName]=k;cb(k);syncUI();save();});}
+chips('matChips',MATS,'mat',k=>{const p=MATS[k];matTouched=false;if(p.c){S.metal=p.m;S.rough=p.r;}else{S.metal=0.25;S.rough=0.4;}applyMat();updatePrompt();});
+chips('lightChips',LIGHTS,'light',k=>{const{n,...v}=LIGHTS[k];Object.assign(S,v);applyLight();updatePrompt();});
+chips('styleChips',STYLES,'style',()=>updatePrompt());
+const fmt={metal:v=>(+v).toFixed(2),rough:v=>(+v).toFixed(2),focal:v=>v+' mm',fill:v=>Math.round(v*100)+'%',expo:v=>(+v).toFixed(2),env:v=>(+v).toFixed(2),
+  key:v=>(+v).toFixed(1),kaz:v=>v+'°',kel:v=>v+'°',ktemp:v=>v+' K',fillL:v=>(+v).toFixed(2),rim:v=>(+v).toFixed(1),shSoft:v=>(+v).toFixed(1),shOp:v=>Math.round(v*100)+'%',bounces:v=>v,blur:v=>'×'+v,noise:v=>(+v).toFixed(1)+'%',fillAz:v=>v+'°',fillEl:v=>v+'°',rimAz:v=>v+'°',rimEl:v=>v+'°',top:v=>(+v).toFixed(1),focus:v=>(v>0?'+':'')+Math.round(v*100)+'%',gloss:v=>Math.round(v*100)+'%'};
+const LIGHT_KEYS=['expo','env','key','kaz','kel','ktemp','fillL','fillAz','fillEl','fillCol','rim','rimAz','rimEl','rimCol','top','shOn','shSoft','shOp','bg','grad'];
+for(const k of Object.keys(fmt)){$(k).addEventListener('input',e=>{S[k]=+e.target.value;e.target.nextElementSibling.textContent=fmt[k](S[k]);
+  if(k==='bounces'||k==='focus'||k==='gloss'||k==='blur'||k==='noise'){if(k==='bounces'){S.ptQ='';markChips();}ptSettings();}
+  else if(k==='metal'||k==='rough'){matTouched=true;applyMat();}else if(k==='focal'||k==='fill'){if(k==='focal'&&S.proj!=='persp'){S.proj='persp';syncUI();}fit();}else applyLight();
+  if(LIGHT_KEYS.includes(k)){S.light='';markChips();}updatePrompt();save();});}
+for(const k of['shOn','grad','edges','spin','zup']){$(k).addEventListener('change',e=>{S[k]=e.target.checked;
+  if(k==='zup'&&ptOn){layout();fit();ptLights();ptRebuild();}else if(k==='edges')applyMat();else if(k==='shOn'&&ptOn){ptLights();ptRebuild();}else if(k==='spin')controls.autoRotate=S.spin&&!ptOn;else if(k==='zup'){layout();fit();applyLight();}else{applyLight();S.light='';markChips();}updatePrompt();save();});}
+for(const k of['bg','fillCol','rimCol'])$(k).addEventListener('input',e=>{S[k]=e.target.value;S.light='';markChips();applyLight();updatePrompt();save();});
+$('ptMax').addEventListener('input',e=>{S.ptMax=+e.target.value;$('ptMaxN').value=S.ptMax;S.ptQ='';markChips();save();});
+$('ptMaxN').addEventListener('change',e=>{let v=Math.round(+e.target.value);if(!(v>0))v=S.ptMax;v=Math.min(100000,Math.max(1,v));S.ptMax=v;e.target.value=v;$('ptMax').value=Math.min(400,v);S.ptQ='';markChips();save();});
+for(const k of['obj','extra']){$(k).addEventListener('input',e=>{S[k]=e.target.value;updatePrompt();save();});}
+for(const k of['scene','gen']){$(k).addEventListener('change',e=>{S[k]=e.target.value;updatePrompt();save();});}
+$('projChips').addEventListener('click',e=>{const p=e.target.dataset.p;if(!p)return;S.proj=p;syncUI();fit(p==='persp'||p==='ortho'?undefined:null);updatePrompt();save();});
+$('focalChips').addEventListener('click',e=>{const f=e.target.dataset.f;if(!f)return;S.focal=+f;S.proj='persp';syncUI();fit();updatePrompt();save();});
+$('arChips').addEventListener('click',e=>{const a=e.target.dataset.a;if(!a)return;S.ar=+a;if(S.jobRes==='custom')S.jobH=Math.max(64,Math.round(S.jobW/S.ar));syncUI();resize();fit();updatePrompt();hud();resInfo();save();});
+document.querySelector('.tabs').addEventListener('click',e=>{const t=e.target.dataset.t;if(!t)return;
+  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+t));if(t==='render')resInfo();});
+function markChips(){
+  const set=(id,attr,val)=>document.querySelectorAll('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[attr]==String(val))));
+  set('matChips','k',S.mat);set('lightChips','k',S.light);set('styleChips','k',S.style);set('projChips','p',S.proj);
+  set('focalChips','f',S.proj==='persp'?S.focal:-1);set('arChips','a',S.ar);set('qChips','q',S.ptQ);set('fChips','s',S.fstop);set('bChips','b',S.blades);
+  $('ptBtn').setAttribute('aria-pressed',String(ptOn));$('pt').checked=ptOn;}
+function syncUI(){
+  for(const k of Object.keys(fmt)){$(k).value=S[k];$(k).nextElementSibling.textContent=fmt[k](S[k]);}
+  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;
+  $('bg').value=S.bg;$('fillCol').value=S.fillCol;$('rimCol').value=S.rimCol;$('ptMax').value=Math.min(400,S.ptMax);$('ptMaxN').value=S.ptMax;$('obj').value=S.obj;$('extra').value=S.extra;$('scene').value=S.scene;$('gen').value=S.gen;
+  controls.autoRotate=S.spin&&!ptOn;markChips();}
+function hud(){
+  const p={persp:`Perspektywa · ${S.focal} mm`+(ptOn&&S.fstop?` · f/${S.fstop}`:''),iso:'Izometria',dim:'Dimetria',ortho:'Rzut ortogonalny'}[S.proj];
+  $('hud').innerHTML=(ptOn?'<b class="pt" id="hs">Ray-tracing</b>':'')+`<b>${p}</b><b>${arStr()}</b><b>${parts.length} części</b>`;}
+function busy(on,t,f){$('busy').classList.toggle('on',on);if(t)$('busyT').textContent=t;if(f!=null)$('busyB').style.width=Math.round(f*100)+'%';}
+
+/* pliki: wybór i przeciąganie */
+$('fileIn').addEventListener('change',e=>{loadFiles(e.target.files);e.target.value='';});
+stage.addEventListener('dragover',e=>{e.preventDefault();stage.classList.add('over');});
+stage.addEventListener('dragleave',()=>stage.classList.remove('over'));
+stage.addEventListener('drop',e=>{e.preventDefault();stage.classList.remove('over');loadFiles(e.dataTransfer.files);});
+
+/* rozmiar kadru */
+function setCamAspect(a){persp.aspect=a;persp.updateProjectionMatrix();
+  const h=(ortho.top-ortho.bottom)/2;if(S.ar>=1){ortho.left=-h*a;ortho.right=h*a;}else{const w=(ortho.right-ortho.left)/2;ortho.top=w/a;ortho.bottom=-w/a;}ortho.updateProjectionMatrix();}
+function resize(){
+  if(job)return;
+  renderer.setPixelRatio(targetPR());
+  const W=stage.clientWidth-24,H=stage.clientHeight-24;let w=Math.min(W,H*S.ar),h=w/S.ar;
+  frame.style.width=Math.floor(w)+'px';frame.style.height=Math.floor(h)+'px';
+  renderer.setSize(Math.floor(w),Math.floor(h),false);setCamAspect(w/h);}
+const ro=new ResizeObserver(resize);ro.observe(stage);
+
+/* pętla */
+let fr=0,ptDone=false;
+function loop(){
+  if(ptOn&&ptr){const done=ptr.samples>=S.ptMax||(adOn()&&AD.m>0&&AD.frac>=0.999);if(done!==ptDone){ptDone=done;drawCmap(done);}ptr.pausePathTracing=(ptPaused&&!job)||done||(job&&job.state!=='run');ptr.renderSample();adTick();updMark();
+    if(job){jobTick(done);requestAnimationFrame(loop);return;}
+    if(++fr%8===0&&$('hs'))$('hs').textContent=ptr.isCompiling?'Kompilacja shadera…':`Ray-tracing · ${Math.min(S.ptMax,Math.floor(ptr.samples))} / ${S.ptMax}`+(adOn()&&AD.m>0?` · ${Math.round(AD.frac*100)}% gotowe`:'')+(done?' ✓':ptPaused?' · wstrzymano':'');
+    requestAnimationFrame(loop);return;}
+  controls.update();updMark();
+  if(cam===persp){const d=persp.position.distanceTo(controls.target);persp.near=Math.max(0.005,d-radius*3);persp.far=d+radius*8;persp.updateProjectionMatrix();}
+  renderer.render(scene,cam);requestAnimationFrame(loop);}
+controls.addEventListener('end',()=>{updatePrompt();});
+controls.addEventListener('change',()=>{if(ptOn&&ptr){applyPTCam();ptr.updateCamera();}});
+
+/* start */
+if(S.jobRes==='custom')S.ar=S.jobW/S.jobH;
+syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));loop();
+(async()=>{try{if(window.claude){downloads=await claude.use('downloads');sample=await claude.use('sample');if(sample)$('aiBtn').hidden=false;}}catch(e){}})();
+}
+</script>
+</body>
+</html>
