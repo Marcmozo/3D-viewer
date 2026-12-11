@@ -81,7 +81,7 @@ button,input,select,textarea{font:inherit;color:inherit}
   <section class="stage" id="stage">
     <div class="frame" id="frame"><canvas id="cv"></canvas><img class="still" id="still" alt="" hidden><canvas class="cmap" id="cmap"></canvas><div class="fmark" id="fmark"></div></div>
     <div class="pickhint">Dotknij części, na której ma być ostrość</div>
-    <div class="ptbar" id="ptbar"><button id="pauseBtn">Zatrzymaj</button><button id="saveBtn">Zapisz obraz</button><button id="jobBtn2">Renderuj do pliku</button></div>
+    <div class="ptbar" id="ptbar"><button id="pauseBtn">Zatrzymaj</button><button id="saveBtn">Zapisz obraz</button><button id="jobBtn2">Renderuj do pliku</button><button id="dnCmp" hidden>Pokaż oryginał</button></div>
     <div class="note" id="note">Przykładowe złożenie: wałek z kołem zębatym. Wczytaj własny plik STEP, IGES, 3MF, OBJ, FBX, GLB lub glTF (tekstury możesz dobrać od razu albo spakować razem w ZIP) lub upuść go tutaj.</div>
     <div class="views" id="views">
       <button data-v="iso" title="Widok izometryczny">ISO</button>
@@ -242,6 +242,11 @@ textarea{min-height:110px;resize:vertical;font-size:14px;line-height:1.45}
       <p class="hint">Ekran zostaje zablokowany nakładką i nie wygasa w trakcie renderu. Po zakończeniu obraz zapisuje się pod podaną nazwą, a telefon znów może się wygasić. Render kończy się po limicie próbek albo po osiągnięciu progu szumu.</p>
       <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="rng">Generator losowy</label><select id="rng"><option value="pcg">PCG – działa wszędzie</option><option value="strat">Stratyfikowany – szybciej się wygładza, ale nie na Androidzie</option></select></div>
       <div class="row"><label for="bounces">Odbicia światła</label><input type="range" id="bounces" min="1" max="12" step="1"><output for="bounces"></output></div>
+      <h3>Redukcja szumu</h3>
+      <div class="sw"><label for="dnOn">Odszumiaj gotowy obraz</label><input type="checkbox" id="dnOn"></div>
+      <div class="row"><label for="dnStr">Siła</label><input type="range" id="dnStr" min="1" max="10" step="1"><output for="dnStr"></output></div>
+      <div class="acts" style="margin-top:4px"><button class="btn" id="dnCmp2" disabled>Pokaż oryginał</button></div>
+      <p class="hint">Po zakończeniu renderu (i przy renderze do pliku) obraz przechodzi przez filtr, który wygładza ziarno, ale nie rozmywa krawędzi ani granic kolorów. Większa siła daje gładszy obraz, ale może zgubić drobne detale i fakturę. Siłę można zmieniać już po renderze, a przycisk porównania pokazuje obraz przed odszumieniem.</p>
       <h3>Głębia ostrości</h3>
       <div class="chips" id="fChips"><button data-s="0">Wyłączona</button><button data-s="0.95">f/0.95</button><button data-s="1.4">f/1.4</button><button data-s="2.8">f/2.8</button><button data-s="5.6">f/5.6</button><button data-s="11">f/11</button></div>
       <div class="acts" style="margin:4px 0 8px"><button class="btn" id="pickBtn2">Wskaż punkt ostrości</button><button class="btn" id="pickReset">Środek modelu</button></div>
@@ -318,7 +323,7 @@ textarea{min-height:110px;resize:vertical;font-size:14px;line-height:1.45}
   <div class="st" id="jobS1"></div><div class="st" id="jobS2"></div><div class="st" id="jobS3"></div>
   <div class="bar"><i id="jobB"></i></div>
   <div class="warn" id="jobW"></div>
-  <div class="acts"><button class="btn pri" id="jobNow">Zakończ i zapisz teraz</button><button class="btn" id="jobCancel">Anuluj</button><button class="btn pri" id="jobSave" hidden>Zapisz ponownie</button><button class="btn" id="jobClose" hidden>Zamknij</button></div>
+  <div class="acts"><button class="btn pri" id="jobNow">Zakończ i zapisz teraz</button><button class="btn" id="jobCancel">Anuluj</button><button class="btn pri" id="jobSave" hidden>Zapisz ponownie</button><button class="btn" id="jobSaveOrig" hidden>Zapisz bez odszumiania</button><button class="btn" id="jobClose" hidden>Zamknij</button></div>
 </div></div>
 <div class="modal" id="ask" role="dialog" aria-modal="true" aria-labelledby="askT"><div style="width:min(460px,100%)">
   <b id="askT" style="font-size:18px">Brakuje plików</b>
@@ -348,7 +353,7 @@ let tileBoost=0,slowN=0,lastPT=0;
 /* ---------- stan ---------- */
 const DEF={proj:'persp',focal:50,fill:0.9,ar:1.5,spin:false,zup:true,mat:'orig',metal:0.25,rough:0.4,edges:false,
   light:'studio',expo:1,env:0.6,key:2.2,kaz:40,kel:50,ktemp:5600,fillL:0.6,fillAz:-70,fillEl:15,fillCol:'#ffffff',rim:1.4,rimAz:-160,rimEl:35,rimCol:'#e4ecff',top:0,shOn:true,shSoft:6,shOp:0.35,bg:'#eceef0',grad:true,
-  style:'photo',obj:'',scene:'studio',gen:'mj',extra:'',pt:false,ptQ:'std',ptMax:256,bounces:4,rtv:2,fstop:0,focus:0,gloss:0.15,blur:1,blades:0,rng:'pcg',adapt:true,noise:3,cmap:false,jobName:'',jobRes:'screen',jobL:2400,adInt:'auto',hdr:'none',hdrRot:0,hdrBg:'color'};
+  style:'photo',obj:'',scene:'studio',gen:'mj',extra:'',pt:false,ptQ:'std',ptMax:256,bounces:4,rtv:2,fstop:0,focus:0,gloss:0.15,blur:1,blades:0,rng:'pcg',adapt:true,noise:3,cmap:false,jobName:'',jobRes:'screen',jobL:2400,adInt:'auto',hdr:'none',hdrRot:0,hdrBg:'color',dnOn:true,dnStr:4};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('stepai')||'{}'))}catch(e){}
 S.pt=false;
@@ -745,6 +750,7 @@ function toPhys(m){
   else{const sh=m.shininess??30;p.roughness=Math.min(1,Math.sqrt(2/(sh+2))*1.2);p.metalness=0;}
   p.name=m.name||'';p.userData.own=true;
   const x=m.userData&&m.userData.p3mf;if(x){if(x.glass){p.userData.trans=x.trans;p.userData.ior=x.ior;p.userData.rough=x.rough;}else if(x.trans>0)p.userData.trans=x.trans;
+    if(!x.glass&&!(x.trans>0)){p.transparent=false;p.opacity=1;}
     if(x.metal!=null){p.metalness=x.metal;p.roughness=x.rough;}}
   return p;}
 async function read3mf(u8){
@@ -765,6 +771,10 @@ async function read3mf(u8){
           if(k&&k.localName==='translucent'){x.glass=true;x.trans=Math.max(0.85,1-a*0.3);x.ior=parseFloat((k.getAttribute('refractiveindex')||'1.5').split(/\s+/)[0])||1.5;x.rough=parseFloat(k.getAttribute('roughness')||'0')||0;out.glass++;}
           else if(k&&k.localName==='pbmetallic'){x.metal=parseFloat(k.getAttribute('metallicness')||'0');x.rough=parseFloat(k.getAttribute('roughness')||'0.5');if(x.metal>0.5)out.metal++;}
           else if(k&&k.localName==='pbspecular'){const sc=(k.getAttribute('specularcolor')||'#383838').slice(1,7),lum=parseInt(sc.slice(0,2),16)/255;x.metal=lum>0.5?1:0;x.rough=1-parseFloat(k.getAttribute('glossiness')||'0');if(x.metal)out.metal++;}
+          // kanał alfa koloru: gładki niemetal z kryciem < 0,9 to przezroczysty plastik/szkło (alfa w 3MF to „krycie podglądu”,
+          // dla PET 0,7 dawało mleczną butelkę), a krycie ≥ 0,9 (np. napój 0,95) traktujemy jako nieprzezroczyste
+          if(!x.glass){if(a<0.9&&(x.metal==null||x.metal<0.5)&&(x.rough==null||x.rough<0.25)){x.glass=true;x.trans=Math.min(0.95,1.6-a);x.ior=1.5;if(x.rough==null)x.rough=0.04;out.glass++;}
+            else if(a>=0.9)x.trans=0;}
           out.byName.set(name,x);});}}
   }catch(e){console.warn('3MF',e);}
   return out;}
@@ -788,7 +798,7 @@ function applyMat(){req();
       const tr=og?(m.userData.trans||0):0;
       if(tr>0){m.ior=m.userData.ior||1.5;m.thickness=0;m.metalness=0;if(!matTouched)m.roughness=m.userData.rough!=null?Math.max(0.02,m.userData.rough):0.04;m.side=THREE.DoubleSide;m.clearcoat=0.3;
         if(ptOn){m.transmission=tr;m.transparent=false;m.opacity=1;m.depthWrite=true;}      // ray-tracing: transmisja z załamaniem
-        else{m.transmission=0;m.transparent=true;m.opacity=Math.max(0.08,1-tr*1.1);m.depthWrite=false;}}  // podgląd: lekka półprzezroczystość
+        else{m.transmission=0;m.transparent=true;m.opacity=Math.max(0.16,1-tr*1.1);m.depthWrite=false;}}  // podgląd: lekka półprzezroczystość
       else if(m.userData.trans){m.transmission=0;m.transparent=false;m.opacity=1;m.depthWrite=true;}
       m.needsUpdate=true;});
     if(S.edges&&!pt.edges){pt.edges=new THREE.LineSegments(new THREE.EdgesGeometry(pt.mesh.geometry,28),new THREE.LineBasicMaterial({color:0x111111,transparent:true,opacity:0.55}));pt.mesh.add(pt.edges);}
@@ -1120,9 +1130,29 @@ function setPause(v){ptPaused=v;for(const id of['pauseBtn','pauseBtn2'])$(id).te
    a ruch kamery albo zmiana ustawień przełącza do zwykłego podglądu */
 function freezeNow(reason){
   if(frozen)return;frozen=true;$('pauseBtn').hidden=reason==='done';
-  cv.toBlob(b=>{if(!b||!frozen)return;stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);const im=$('still');im.src=stillUrl;im.hidden=false;},'image/png');
-  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
-function unfreeze(){if(!frozen&&$('still').hidden)return;frozen=false;doneN=0;$('still').hidden=true;$('pauseBtn').hidden=false;stillBlob=null;kick();}
+  origBlob=null;showOrig=false;dnBtns();
+  const dn=reason==='done'&&S.dnOn;
+  cv.toBlob(b=>{if(!b||!frozen)return;
+    if(dn){origBlob=b;denoiseNow();}else setStill(b);},'image/png');
+  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek${dn?' · odszumiono':''} · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
+/* redukcja szumu: filtr „smart denoise” z biblioteki ray-tracera, liczony na zakumulowanym obrazie HDR */
+let dnMat=null,origBlob=null,showOrig=false;
+// promień filtra = round(kSigma*sigma) ≤ 6 px, żeby jedno przejście nie trwało na telefonie za długo
+function dnParams(m){const k=S.dnStr;m.uniforms.sigma.value=1+k*0.3;m.uniforms.kSigma.value=1.5;m.uniforms.threshold.value=0.06+k*0.045;}
+function denoiseToCanvas(){
+  if(!ptr||!PTL)return false;dnMat=dnMat||new PTL.DenoiseMaterial();dnParams(dnMat);
+  dnMat.uniforms.map.value=ptr._pathTracer.target.texture;
+  const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.setRenderTarget(null);renderer.autoClear=false;
+  fsq.material=dnMat;fsq.render(renderer);renderer.autoClear=ac;renderer.setRenderTarget(rt);return true;}
+function denoiseNow(cb){
+  if(!denoiseToCanvas()){cb&&cb(null);return;}
+  cv.toBlob(b=>{if(b&&frozen&&!showOrig)setStill(b);else if(b&&frozen)stillBlob=b;dnBtns();cb&&cb(b);},'image/png');}
+function setStill(b){stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);const im=$('still');im.src=stillUrl;im.hidden=false;}
+let origUrl=null;
+function dnBtns(){const on=frozen&&!!origBlob;for(const id of['dnCmp','dnCmp2']){const b=$(id);b.hidden=id==='dnCmp'?!on:false;b.disabled=!on;b.textContent=showOrig?'Pokaż odszumiony':'Pokaż oryginał';}}
+function toggleOrig(){if(!frozen||!origBlob)return;showOrig=!showOrig;const im=$('still');
+  if(showOrig){if(origUrl)URL.revokeObjectURL(origUrl);origUrl=URL.createObjectURL(origBlob);im.src=origUrl;}else if(stillUrl)im.src=stillUrl;dnBtns();}
+function unfreeze(){if(!frozen&&$('still').hidden)return;frozen=false;doneN=0;$('still').hidden=true;$('pauseBtn').hidden=false;stillBlob=null;origBlob=null;showOrig=false;dnBtns();kick();}
 function exitFrozen(){if(ptOn&&frozen&&!job){setPT(false);return true;}return false;}
 cv.addEventListener('pointerdown',()=>{exitFrozen();},true);
 $('views').addEventListener('click',()=>{exitFrozen();},true);
@@ -1130,7 +1160,7 @@ for(const id of['p-model','p-cam','p-light'])for(const ev of['input','change','c
   if(ev==='click'&&!e.target.closest('button'))return;exitFrozen();},true);
 $('pauseBtn').onclick=$('pauseBtn2').onclick=()=>{if(!ptOn){setPT(true);return;}setPause(!ptPaused);};
 $('saveBtn').onclick=$('saveBtn2').onclick=()=>{if(!ptOn){deliver(snap(2048),fname('render'));return;}
-  if(frozen&&stillBlob){saveBlob(stillBlob,fname('raytracing-'+Math.floor(ptr.samples)+'spp'));return;}
+  if(frozen&&stillBlob){saveBlob(showOrig&&origBlob?origBlob:stillBlob,fname('raytracing-'+Math.floor(ptr.samples)+'spp'+(origBlob&&!showOrig?'-odszumiony':'')));return;}
   deliver(cv.toDataURL('image/png'),fname('raytracing-'+Math.floor(ptr.samples)+'spp'));};
 /* wybór punktu ostrości – działa w podglądzie i w ray-tracingu */
 function setPick(v){picking=v;stage.classList.toggle('pick',v);$('pickV').setAttribute('aria-pressed',String(v));
@@ -1230,6 +1260,8 @@ function drawCmap(clear){
   g.putImageData(im,0,0);}
 $('adapt').addEventListener('change',e=>{S.adapt=e.target.checked;save();ptSettings();});
 $('cmapOn').addEventListener('change',e=>{S.cmap=e.target.checked;save();drawCmap();});
+$('dnOn').addEventListener('change',e=>{S.dnOn=e.target.checked;save();});
+$('dnCmp').onclick=$('dnCmp2').onclick=()=>toggleOrig();
 $('rng').addEventListener('change',e=>{S.rng=e.target.value;save();if(ptr){ptr._pathTracer.material.setDefine('RANDOM_TYPE',S.rng==='strat'?2:0);ptr._pathTracer.material.needsUpdate=true;if(ptOn)ptSettings();}});
 $('adInt').addEventListener('change',e=>{S.adInt=e.target.value;save();if(ptOn)ptSettings();});
 
@@ -1281,12 +1313,17 @@ const fmtT=s=>s<60?Math.round(s)+' s':Math.floor(s/60)+' min '+String(Math.round
 function finishJob(){
   if(!job||job.state!=='run')return;job.state='saving';setPause(true);
   $('jobT').textContent='Zapisywanie…';$('jobNow').hidden=true;jobPreview(true);
-  cv.toBlob(async b=>{
+  const finish=async b=>{
     if(!job)return;job.blob=b;job.state='done';awakeOff();
     frozen=true;stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);$('still').src=stillUrl;$('still').hidden=false;$('pauseBtn').hidden=true;
     $('jobT').textContent='Gotowe: '+job.name;$('jobB').style.width='100%';$('jobCancel').hidden=true;$('jobSave').hidden=false;$('jobClose').hidden=false;
+    $('jobSaveOrig').hidden=!job.orig;if(job.orig){origBlob=job.orig;showOrig=false;dnBtns();}
     const ok=await saveBlob(b,job.name);
-    jobWarn(ok?'':'Zapis nie doszedł do skutku. Użyj przycisku „Zapisz ponownie”.');},'image/png');}
+    jobWarn(ok?'':'Zapis nie doszedł do skutku. Użyj przycisku „Zapisz ponownie”.');};
+  cv.toBlob(b=>{if(!job)return;
+    if(S.dnOn&&b){job.orig=b;$('jobT').textContent='Odszumianie…';
+      setTimeout(()=>{if(!job)return;if(denoiseToCanvas()){jobPreview(true);cv.toBlob(d=>finish(d||b),'image/png');}else finish(b);},30);}
+    else finish(b);},'image/png');}
 async function saveBlob(b,name){
   if(!b)return false;
   if(downloads){try{await downloads.save({filename:name,data:b});return true;}catch(e){return false;}}
@@ -1298,6 +1335,7 @@ $('jobBtn').onclick=$('jobBtn2').onclick=()=>startJob();
 $('jobNow').onclick=()=>finishJob();
 $('jobCancel').onclick=()=>endJob();
 $('jobClose').onclick=()=>endJob();
+$('jobSaveOrig').onclick=async()=>{if(job&&job.orig){const ok=await saveBlob(job.orig,job.name.replace(/\.png$/,'')+'-oryginal.png');jobWarn(ok?'':'Zapis nie doszedł do skutku.');}};
 $('jobSave').onclick=async()=>{if(job&&job.blob){const ok=await saveBlob(job.blob,job.name);jobWarn(ok?'':'Zapis nie doszedł do skutku.');}};
 $('jobName').addEventListener('input',e=>{S.jobName=e.target.value;save();});
 $('jobRes').addEventListener('change',e=>{S.jobRes=e.target.value;resInfo();save();});
@@ -1351,10 +1389,11 @@ $('hdrChips').innerHTML=Object.entries(HDRS).map(([k,v])=>`<button data-h="${k}"
 $('hdrChips').addEventListener('click',e=>{const k=e.target.dataset.h;if(!k)return;setHDR(k);});
 $('hdrBg').addEventListener('change',e=>{S.hdrBg=e.target.value;save();lastBg='';applyLight();if(ptOn)ptRebuild();});
 const fmt={metal:v=>(+v).toFixed(2),rough:v=>(+v).toFixed(2),focal:v=>v+' mm',fill:v=>Math.round(v*100)+'%',expo:v=>(+v).toFixed(2),env:v=>(+v).toFixed(2),
-  key:v=>(+v).toFixed(1),kaz:v=>v+'°',kel:v=>v+'°',ktemp:v=>v+' K',fillL:v=>(+v).toFixed(2),rim:v=>(+v).toFixed(1),shSoft:v=>(+v).toFixed(1),shOp:v=>Math.round(v*100)+'%',bounces:v=>v,blur:v=>'×'+v,noise:v=>(+v).toFixed(1)+'%',hdrRot:v=>v+'°',fillAz:v=>v+'°',fillEl:v=>v+'°',rimAz:v=>v+'°',rimEl:v=>v+'°',top:v=>(+v).toFixed(1),focus:v=>(v>0?'+':'')+Math.round(v*100)+'%',gloss:v=>Math.round(v*100)+'%'};
+  key:v=>(+v).toFixed(1),kaz:v=>v+'°',kel:v=>v+'°',ktemp:v=>v+' K',fillL:v=>(+v).toFixed(2),rim:v=>(+v).toFixed(1),shSoft:v=>(+v).toFixed(1),shOp:v=>Math.round(v*100)+'%',bounces:v=>v,blur:v=>'×'+v,noise:v=>(+v).toFixed(1)+'%',hdrRot:v=>v+'°',dnStr:v=>v,fillAz:v=>v+'°',fillEl:v=>v+'°',rimAz:v=>v+'°',rimEl:v=>v+'°',top:v=>(+v).toFixed(1),focus:v=>(v>0?'+':'')+Math.round(v*100)+'%',gloss:v=>Math.round(v*100)+'%'};
 const LIGHT_KEYS=['expo','env','key','kaz','kel','ktemp','fillL','fillAz','fillEl','fillCol','rim','rimAz','rimEl','rimCol','top','shOn','shSoft','shOp','bg','grad'];
 for(const k of Object.keys(fmt)){$(k).addEventListener('input',e=>{S[k]=+e.target.value;e.target.nextElementSibling.textContent=fmt[k](S[k]);
-  if(k==='bounces'||k==='focus'||k==='gloss'||k==='blur'||k==='noise'){if(k==='bounces'){S.ptQ='';markChips();}ptSettings();}
+  if(k==='dnStr'){if(frozen&&origBlob&&ptr&&!job){showOrig=false;denoiseNow();}}
+  else if(k==='bounces'||k==='focus'||k==='gloss'||k==='blur'||k==='noise'){if(k==='bounces'){S.ptQ='';markChips();}ptSettings();}
   else if(k==='metal'||k==='rough'){matTouched=true;applyMat();}else if(k==='focal'||k==='fill'){if(k==='focal'&&S.proj!=='persp'){S.proj='persp';syncUI();}fit();}else applyLight();
   if(LIGHT_KEYS.includes(k)){S.light='';markChips();}updatePrompt();save();});}
 for(const k of['shOn','grad','edges','spin','zup']){$(k).addEventListener('change',e=>{S[k]=e.target.checked;
@@ -1377,7 +1416,7 @@ function markChips(){
   $('ptBtn').setAttribute('aria-pressed',String(ptOn));$('pt').checked=ptOn;}
 function syncUI(){
   for(const k of Object.keys(fmt)){$(k).value=S[k];$(k).nextElementSibling.textContent=fmt[k](S[k]);}
-  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
+  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('dnOn').checked=S.dnOn;$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
   $('bg').value=S.bg;$('fillCol').value=S.fillCol;$('rimCol').value=S.rimCol;$('ptMax').value=Math.min(400,S.ptMax);$('ptMaxN').value=S.ptMax;$('obj').value=S.obj;$('extra').value=S.extra;$('scene').value=S.scene;$('gen').value=S.gen;
   controls.autoRotate=S.spin&&!ptOn;markChips();}
 function hud(){
