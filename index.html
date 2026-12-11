@@ -490,6 +490,54 @@ function occt(){
   occtP.catch(()=>{occtP=null;});return occtP;}
 
 function renderDims(){$('dims').innerHTML=[['X',sizeMM.x],['Y',sizeMM.z],['Z',sizeMM.y]].map(([a,v])=>{v*=fileUnit;return `<div><b>${v.toFixed(v<100?1:0)}</b><small>${a} · mm</small></div>`}).join('');}
+function stepColors(txt){
+  const i0=txt.indexOf('DATA;'),body=txt.slice(i0+5);
+  const E=new Map();
+  const re=/#(\d+)\s*=\s*([\s\S]*?);\s*(?=#\d+\s*=|ENDSEC)/g;let m;
+  while((m=re.exec(body))){E.set(+m[1],m[2]);}
+  const typ=s=>{const t=/^\s*\(?\s*([A-Z0-9_]+)/.exec(s);return t?t[1]:'';};
+  const refs=s=>{const r=[];const rr=/#(\d+)/g;let k;while((k=rr.exec(s)))r.push(+k[1]);return r;};
+  const T=new Map();for(const[k,v]of E)T.set(k,typ(v));
+  const PRE={red:[1,0,0],green:[0,1,0],blue:[0,0,1],yellow:[1,1,0],magenta:[1,0,1],cyan:[0,1,1],black:[0,0,0],white:[1,1,1]};
+  const colorOf=start=>{const seen=new Set(),q=[...start];
+    while(q.length){const id=q.shift();if(seen.has(id))continue;seen.add(id);const t=T.get(id),s=E.get(id);if(!s)continue;
+      if(t==='COLOUR_RGB'){const n=/COLOUR_RGB\s*\(\s*'[^']*'\s*,\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)/.exec(s);if(n)return[+n[1],+n[2],+n[3]];}
+      if(t==='DRAUGHTING_PRE_DEFINED_COLOUR'){const n=/'([^']*)'/.exec(s);if(n&&PRE[n[1].toLowerCase()])return PRE[n[1].toLowerCase()];}
+      if(t==='CURVE_STYLE'||t==='POINT_STYLE'||t==='TEXT_STYLE')continue;
+      if(/STYLE|COLOUR|PRESENTATION_STYLE|FILL_AREA/.test(t))for(const r of refs(s))q.push(r);}
+    return null;};
+  const solidT=new Set(['MANIFOLD_SOLID_BREP','BREP_WITH_VOIDS','FACETED_BREP','SHELL_BASED_SURFACE_MODEL']);
+  const faceT=new Set(['ADVANCED_FACE','FACE_SURFACE','FACE']);
+  // ściany bryły w kolejności powłok
+  const facesOf=id=>{const out=[],seen=new Set(),walk=x=>{if(seen.has(x))return;seen.add(x);const t=T.get(x);
+      if(faceT.has(t)){out.push(x);return;}
+      if(solidT.has(t)||/SHELL/.test(t)||t==='ORIENTED_CLOSED_SHELL')for(const r of refs(E.get(x)))walk(r);};
+    walk(id);return out;};
+  // kolory: bryły/powłoki i ściany
+  const itemColor=new Map();
+  for(const[k,t]of T){if(t!=='STYLED_ITEM'&&t!=='OVER_RIDING_STYLED_ITEM')continue;const r=refs(E.get(k));
+    const item=t==='STYLED_ITEM'?r[r.length-1]:r[r.length-2];const st=t==='STYLED_ITEM'?r.slice(0,-1):r.slice(0,-2);
+    const c=colorOf(st);if(c&&(t==='OVER_RIDING_STYLED_ITEM'||!itemColor.has(item)))itemColor.set(item,c);}
+  // produkt -> bryły
+  const repSolids=(rep,seen=new Set())=>{if(seen.has(rep))return[];seen.add(rep);const out=[];const r=refs(E.get(rep)||'');
+    for(const x of r){const t=T.get(x);if(solidT.has(t))out.push(x);
+      else if(t==='MAPPED_ITEM'){const mp=refs(E.get(x))[0];const mr=refs(E.get(mp)||'');if(mr[1])out.push(...repSolids(mr[1],seen));}}
+    // relacje reprezentacji bez transformacji (SHAPE_REPRESENTATION -> ADVANCED_BREP_SHAPE_REPRESENTATION)
+    for(const[k,t]of relIdx.get(rep)||[])out.push(...repSolids(k,seen));
+    return out;};
+  const relIdx=new Map();
+  for(const[k,t]of T){if(t!=='SHAPE_REPRESENTATION_RELATIONSHIP')continue;const s=E.get(k);if(/TRANSFORMATION/.test(s))continue;
+    const r=refs(s);if(r.length<2)continue;for(const[a,b]of[[r[0],r[1]],[r[1],r[0]]]){if(!relIdx.has(a))relIdx.set(a,[]);relIdx.get(a).push([b,1]);}}
+  const products=new Map();
+  for(const[k,t]of T){if(t!=='SHAPE_DEFINITION_REPRESENTATION')continue;const [pds,rep]=refs(E.get(k));
+    const pd=refs(E.get(pds)||'')[0];if(T.get(pd)!=='PRODUCT_DEFINITION')continue;const pdf=refs(E.get(pd))[0],prod=refs(E.get(pdf)||'')[0];
+    const ps=E.get(prod)||'',nm=/PRODUCT\s*\(\s*'([^']*)'\s*,\s*'([^']*)'/.exec(ps);const sol=repSolids(rep);
+    if(nm&&sol.length)for(const n of new Set([nm[1],nm[2]]))if(n)products.set(n,sol);}
+  const allSolids=[...T].filter(([k,t])=>solidT.has(t)).map(([k])=>k);
+  const info=id=>{const f=facesOf(id);const sc=itemColor.get(id)||refs(E.get(id)).map(r=>itemColor.get(r)).find(Boolean)||null;
+    return{id,solidColor:sc,faces:f.length,faceColors:f.map(x=>itemColor.get(x)||null)};};
+  return{products,allSolids,info,nColors:itemColor.size};}
+
 async function loadCad(name,data){
   const ext=name.split('.').pop().toLowerCase();
     const lib=await occt();
@@ -498,6 +546,18 @@ async function loadCad(name,data){
     const prm={linearUnit:'millimeter',linearDeflectionType:'bounding_box_ratio',linearDeflection:0.0015,angularDeflection:0.35};
     const res=ext==='iges'||ext==='igs'?lib.ReadIgesFile(data,prm):ext==='brep'||ext==='brp'?lib.ReadBrepFile(data,prm):lib.ReadStepFile(data,prm);
     if(!res||!res.success||!res.meshes.length)throw new Error('Plik nie zawiera geometrii lub jest uszkodzony.');
+    // własny odczyt kolorów STEP (biblioteka gubi kolory brył w częściach wstawianych wielokrotnie i kolory ścian)
+    const mi2info=new Map();
+    if(ext==='step'||ext==='stp'){
+      try{busy(true,'Odczyt kolorów z pliku…',1);await new Promise(r=>setTimeout(r,30));
+        const sc=stepColors(new TextDecoder('latin1').decode(data)),used=new Set();
+        const walk=n=>{const sol=sc.products.get(n.name)||[];
+          n.meshes.forEach((mi,k)=>{const nf=(res.meshes[mi].brep_faces||[]).length;let inf=null;
+            if(sol.length){const c=sc.info(sol[k%sol.length]);if(c.faces===nf)inf=c;else{const alt=sol.map(sc.info).find(x=>x.faces===nf);if(alt)inf=alt;}}
+            if(!inf){const sid=sc.allSolids.find(x=>!used.has(x)&&sc.info(x).faces===nf);if(sid)inf=sc.info(sid);}
+            if(inf){used.add(inf.id);mi2info.set(mi,inf);}});
+          (n.children||[]).forEach(walk);};
+        walk(res.root);}catch(e){console.warn('Kolory STEP',e);}}
     const g=new THREE.Group();
     res.meshes.forEach((m,i)=>{
       const geo=new THREE.BufferGeometry();
@@ -505,15 +565,18 @@ async function loadCad(name,data){
       if(m.attributes.normal)geo.setAttribute('normal',new THREE.Float32BufferAttribute(m.attributes.normal.array,3));
       geo.setIndex(new THREE.Uint32BufferAttribute(Uint32Array.from(m.index.array),1));
       if(!m.attributes.normal)geo.computeVertexNormals();
-      const base=m.color?new THREE.Color(...m.color):new THREE.Color('#a9b0b8');
+      const inf=mi2info.get(i),def=inf&&inf.solidColor||m.color||[0.66,0.69,0.72];
+      const bfs=m.brep_faces||[],cols=bfs.map((bf,fi)=>(inf&&inf.faceColors[fi])||(inf&&inf.solidColor)||bf.color||def);
+      const key=c=>c.map(v=>v.toFixed(3)).join();
       let mat;
-      const fc=(m.brep_faces||[]).filter(f=>f.color);
-      if(fc.length){
-        const key=c=>c.map(v=>v.toFixed(3)).join(),map=new Map();mat=[new THREE.MeshPhysicalMaterial({color:base})];map.set('base',0);
-        for(const bf of m.brep_faces){const k=bf.color?key(bf.color):'base';
-          if(!map.has(k)){map.set(k,mat.length);mat.push(new THREE.MeshPhysicalMaterial({color:new THREE.Color(...bf.color)}));}
-          geo.addGroup(bf.first*3,(bf.last-bf.first+1)*3,map.get(k));}
-      }else mat=new THREE.MeshPhysicalMaterial({color:base});
+      if(bfs.length&&new Set(cols.map(key)).size>1){
+        const map=new Map();mat=[];let gs=-1,gc=-1,gk=null;
+        const flush=()=>{if(gk!==null)geo.addGroup(gs*3,(gc+1-gs)*3,map.get(gk));};
+        bfs.forEach((bf,fi)=>{const k=key(cols[fi]);
+          if(!map.has(k)){map.set(k,mat.length);mat.push(new THREE.MeshPhysicalMaterial({color:new THREE.Color().setRGB(...cols[fi],THREE.SRGBColorSpace)}));}
+          if(k===gk&&bf.first===gc+1){gc=bf.last;}else{flush();gk=k;gs=bf.first;gc=bf.last;}});
+        flush();
+      }else mat=new THREE.MeshPhysicalMaterial({color:new THREE.Color().setRGB(...(cols[0]||def),THREE.SRGBColorSpace)});
       const mesh=new THREE.Mesh(geo,mat);mesh.name=m.name||('Część '+(i+1));g.add(mesh);});
     return g;}
 
