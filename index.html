@@ -244,9 +244,11 @@ textarea{min-height:110px;resize:vertical;font-size:14px;line-height:1.45}
       <div class="row"><label for="bounces">Odbicia światła</label><input type="range" id="bounces" min="1" max="12" step="1"><output for="bounces"></output></div>
       <h3>Redukcja szumu</h3>
       <div class="sw"><label for="dnOn">Odszumiaj gotowy obraz</label><input type="checkbox" id="dnOn"></div>
-      <div class="row"><label for="dnStr">Siła</label><input type="range" id="dnStr" min="1" max="10" step="1"><output for="dnStr"></output></div>
+      <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="dnMethod">Metoda</label><select id="dnMethod"><option value="filter">Filtr wygładzający</option><option value="ai">AI – Open Image Denoise (eksperymentalne)</option></select></div>
+      <p class="hint" id="dnStatus" style="margin:0 0 6px"></p>
+      <div class="row" id="dnStrRow"><label for="dnStr">Siła filtra</label><input type="range" id="dnStr" min="1" max="10" step="1"><output for="dnStr"></output></div>
       <div class="acts" style="margin-top:4px"><button class="btn" id="dnCmp2" disabled>Pokaż oryginał</button></div>
-      <p class="hint">Po zakończeniu renderu (i przy renderze do pliku) obraz przechodzi przez filtr, który wygładza ziarno, ale nie rozmywa krawędzi ani granic kolorów. Większa siła daje gładszy obraz, ale może zgubić drobne detale i fakturę. Siłę można zmieniać już po renderze, a przycisk porównania pokazuje obraz przed odszumieniem.</p>
+      <p class="hint">AI to sieć neuronowa Intel Open Image Denoise, ta sama co w Blenderze. Dostaje obraz HDR oraz czyste kolory materiałów i kierunki powierzchni, więc usuwa szum, zachowując krawędzie, faktury i odbicia. Działa na kartach z WebGPU (nowsze Chrome i Edge, także na Androidzie). Pierwsze użycie pobiera model (~1,8 MB). Przy włączonej głębi ostrości AI pracuje bez obrazów pomocniczych, bo rozmyte tło by im nie odpowiadało. Filtr wygładzający jest prostszy i działa wszędzie, ale tylko rozmywa ziarno. Przycisk porównania pokazuje obraz przed odszumieniem.</p>
       <h3>Głębia ostrości</h3>
       <div class="chips" id="fChips"><button data-s="0">Wyłączona</button><button data-s="0.95">f/0.95</button><button data-s="1.4">f/1.4</button><button data-s="2.8">f/2.8</button><button data-s="5.6">f/5.6</button><button data-s="11">f/11</button></div>
       <div class="acts" style="margin:4px 0 8px"><button class="btn" id="pickBtn2">Wskaż punkt ostrości</button><button class="btn" id="pickReset">Środek modelu</button></div>
@@ -353,7 +355,7 @@ let tileBoost=0,slowN=0,lastPT=0;
 /* ---------- stan ---------- */
 const DEF={proj:'persp',focal:50,fill:0.9,ar:1.5,spin:false,zup:true,mat:'orig',metal:0.25,rough:0.4,edges:false,
   light:'studio',expo:1,env:0.6,key:2.2,kaz:40,kel:50,ktemp:5600,fillL:0.6,fillAz:-70,fillEl:15,fillCol:'#ffffff',rim:1.4,rimAz:-160,rimEl:35,rimCol:'#e4ecff',top:0,shOn:true,shSoft:6,shOp:0.35,bg:'#eceef0',grad:true,
-  style:'photo',obj:'',scene:'studio',gen:'mj',extra:'',pt:false,ptQ:'std',ptMax:256,bounces:4,rtv:2,fstop:0,focus:0,gloss:0.15,blur:1,blades:0,rng:'pcg',adapt:true,noise:3,cmap:false,jobName:'',jobRes:'screen',jobL:2400,adInt:'auto',hdr:'none',hdrRot:0,hdrBg:'color',dnOn:true,dnStr:4};
+  style:'photo',obj:'',scene:'studio',gen:'mj',extra:'',pt:false,ptQ:'std',ptMax:256,bounces:4,rtv:2,fstop:0,focus:0,gloss:0.15,blur:1,blades:0,rng:'pcg',adapt:true,noise:3,cmap:false,jobName:'',jobRes:'screen',jobL:2400,adInt:'auto',hdr:'none',hdrRot:0,hdrBg:'color',dnOn:true,dnStr:4,dnMethod:'filter'};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('stepai')||'{}'))}catch(e){}
 S.pt=false;
@@ -661,9 +663,14 @@ async function loadFiles(list,prev){
         // 3MF: siatki, kolory, tekstury i metale (pbmetallic) czyta loader three.js; szkło (translucent),
         // przezroczystość koloru i jednostkę dopisujemy sami z XML modelu
         const [{ThreeMFLoader},{toCreasedNormals}]=await Promise.all([import('three/addons/loaders/3MFLoader.js'),import('three/addons/utils/BufferGeometryUtils.js')]);
-        const b=await bytes(main);
-        g=new ThreeMFLoader(man).parse(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength));
-        const pr=await read3mf(b);unit=pr.unit;zup=true;
+        const b=await bytes(main);const pr=await read3mf(b);unit=pr.unit;zup=true;
+        // loader three.js zakłada, że n-ty materiał grupy ma n-ty wpis właściwości wyświetlania; przy odwołaniach
+        // przypisanych do pojedynczych materiałów wywraca się. Właściwości czytamy sami, więc usuwamy je z kopii dla loadera.
+        let lb=b;
+        try{const {unzipSync,zipSync}=await import('three/addons/libs/fflate.module.js');const z=unzipSync(b);
+          for(const k of Object.keys(z))if(/\.model$/i.test(k)){const t=new TextDecoder().decode(z[k]);z[k]=new TextEncoder().encode(t.replace(/\s(?:[a-z]+:)?displaypropertiesid="[^"]*"/gi,''));}
+          lb=zipSync(z,{level:0});}catch(e){console.warn('3MF prep',e);}
+        g=new ThreeMFLoader(man).parse(lb.buffer.slice(lb.byteOffset,lb.byteOffset+lb.byteLength));
         g.traverse(o=>{if(!o.isMesh)return;let geo=o.geometry;if(!geo.attributes.normal){o.geometry=toCreasedNormals(geo,Math.PI/6);}
           const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>{m.flatShading=false;const x=pr.byName.get(m.name);if(x)m.userData.p3mf=x;});});
         info=`3MF, materiałów: ${pr.n}`+(pr.metal?`, metalicznych: ${pr.metal}`:'')+(pr.glass?`, szklanych: ${pr.glass}`:'')+'.';
@@ -749,8 +756,10 @@ function toPhys(m){
   if(m.isMeshStandardMaterial){p.roughness=m.roughness;p.metalness=m.metalness;}
   else{const sh=m.shininess??30;p.roughness=Math.min(1,Math.sqrt(2/(sh+2))*1.2);p.metalness=0;}
   p.name=m.name||'';p.userData.own=true;
+  if(p.map)p.alphaTest=0.35; // przezroczyste tło tekstur (np. napisy, naklejki)
   const x=m.userData&&m.userData.p3mf;if(x){if(x.glass){p.userData.trans=x.trans;p.userData.ior=x.ior;p.userData.rough=x.rough;}else if(x.trans>0)p.userData.trans=x.trans;
     if(!x.glass&&!(x.trans>0)){p.transparent=false;p.opacity=1;}
+    if(x.invisible)p.userData.invisible=true;
     if(x.metal!=null){p.metalness=x.metal;p.roughness=x.rough;}}
   return p;}
 async function read3mf(u8){
@@ -763,11 +772,15 @@ async function read3mf(u8){
       const props=new Map();
       for(const el of doc.getElementsByTagNameNS('*','*')){const id=el.getAttribute&&el.getAttribute('id');if(id&&/displayproperties$/i.test(el.localName))props.set(id,el);}
       for(const bm of doc.getElementsByTagNameNS('*','basematerials')){
+        // odwołanie do właściwości: na grupie (n-ty materiał = n-ty wpis) albo na pojedynczym materiale;
         // atrybut bywa zapisany z przedrostkiem przestrzeni nazw (m:displaypropertiesid) – szukamy po nazwie lokalnej
-        const dpa=[...bm.attributes].find(x=>x.localName==='displaypropertiesid');const dp=props.get(dpa?dpa.value:'');const kids=dp?[...dp.children]:[];
+        const dpOf=el=>{const x=[...el.attributes].find(a=>a.localName==='displaypropertiesid');return x?x.value:'';};
+        const gdp=dpOf(bm);
         [...bm.getElementsByTagNameNS('*','base')].forEach((base,i)=>{
           const name=base.getAttribute('name')||'',dc=base.getAttribute('displaycolor')||'#ffffff',a=dc.length===9?parseInt(dc.slice(7,9),16)/255:1;
-          const x={trans:1-a},k=kids[i];out.n++;
+          const bdp=dpOf(base),dp=props.get(bdp||gdp),kids=dp?[...dp.children]:[];
+          const k=bdp?(kids.find(c=>c.getAttribute('name')===name)||kids[Math.min(i,kids.length-1)]):kids[i];
+          const x={trans:1-a};out.n++;if(a<0.02){x.invisible=true;x.trans=0;}
           if(k&&k.localName==='translucent'){x.glass=true;x.trans=Math.max(0.85,1-a*0.3);x.ior=parseFloat((k.getAttribute('refractiveindex')||'1.5').split(/\s+/)[0])||1.5;x.rough=parseFloat(k.getAttribute('roughness')||'0')||0;out.glass++;}
           else if(k&&k.localName==='pbmetallic'){x.metal=parseFloat(k.getAttribute('metallicness')||'0');x.rough=parseFloat(k.getAttribute('roughness')||'0.5');if(x.metal>0.5)out.metal++;}
           else if(k&&k.localName==='pbspecular'){const sc=(k.getAttribute('specularcolor')||'#383838').slice(1,7),lum=parseInt(sc.slice(0,2),16)/255;x.metal=lum>0.5?1:0;x.rough=1-parseFloat(k.getAttribute('glossiness')||'0');if(x.metal)out.metal++;}
@@ -798,8 +811,9 @@ function applyMat(){req();
       const tr=og?(m.userData.trans||0):0;
       if(tr>0){m.ior=m.userData.ior||1.5;m.thickness=0;m.metalness=0;if(!matTouched)m.roughness=m.userData.rough!=null?Math.max(0.02,m.userData.rough):0.04;m.side=THREE.DoubleSide;m.clearcoat=0.3;
         if(ptOn){m.transmission=tr;m.transparent=false;m.opacity=1;m.depthWrite=true;}      // ray-tracing: transmisja z załamaniem
-        else{m.transmission=0;m.transparent=true;m.opacity=Math.max(0.16,1-tr*1.1);m.depthWrite=false;}}  // podgląd: lekka półprzezroczystość
+        else{const hsl=m.color.getHSL({});m.transmission=0;m.transparent=true;m.opacity=Math.min(0.85,Math.max(0.16,1-tr*1.1)+1.2*hsl.s*(1-hsl.l));m.depthWrite=false;}}  // barwne ciecze/szkła bardziej kryjące  // podgląd: lekka półprzezroczystość
       else if(m.userData.trans){m.transmission=0;m.transparent=false;m.opacity=1;m.depthWrite=true;}
+      if(m.userData.invisible){m.transmission=0;m.transparent=true;m.opacity=0;m.depthWrite=false;m.colorWrite=false;}
       m.needsUpdate=true;});
     if(S.edges&&!pt.edges){pt.edges=new THREE.LineSegments(new THREE.EdgesGeometry(pt.mesh.geometry,28),new THREE.LineBasicMaterial({color:0x111111,transparent:true,opacity:0.55}));pt.mesh.add(pt.edges);}
     if(pt.edges)pt.edges.visible=S.edges&&!ptOn;}
@@ -1089,7 +1103,7 @@ function ptSettings(){
   if(!ptr)return;const q=QUAL[S.ptQ];
   if(job)return;
   ptr.renderScale=1;if(renderer.getPixelRatio()!==targetPR())resize();
-  {const v=renderer.getDrawingBufferSize(new THREE.Vector2()),t=tilesFor(v.x,v.y);ptr.tiles.set(t,t);}ptr.bounces=ptBounces();ptr.transmissiveBounces=Math.min(3,Math.max(1,ptBounces()));
+  {const v=renderer.getDrawingBufferSize(new THREE.Vector2()),t=tilesFor(v.x,v.y);ptr.tiles.set(t,t);}ptr.bounces=ptBounces();ptr.transmissiveBounces=MOBILE||safeMode?6:10; // szkło z płynem: kilka ścianek po drodze, inaczej wnętrze wychodzi czarne
   if(ptFloor){ptFloor.material.roughness=1-S.gloss*0.95;}
   if(ptOn){setPause(false);applyPTCam();ptr.updateCamera();ptr.updateMaterials();ptr.reset();}}
 function ptRebuild(){
@@ -1134,7 +1148,7 @@ function freezeNow(reason){
   const dn=reason==='done'&&S.dnOn;
   cv.toBlob(b=>{if(!b||!frozen)return;
     if(dn){origBlob=b;denoiseNow();}else setStill(b);},'image/png');
-  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek${dn?' · odszumiono':''} · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
+  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek${dn?(S.dnMethod==='ai'&&aiAvail?' · odszumiono AI':' · odszumiono'):''} · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
 /* redukcja szumu: filtr „smart denoise” z biblioteki ray-tracera, liczony na zakumulowanym obrazie HDR */
 let dnMat=null,origBlob=null,showOrig=false;
 // promień filtra = round(kSigma*sigma) ≤ 6 px, żeby jedno przejście nie trwało na telefonie za długo
@@ -1144,9 +1158,63 @@ function denoiseToCanvas(){
   dnMat.uniforms.map.value=ptr._pathTracer.target.texture;
   const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.setRenderTarget(null);renderer.autoClear=false;
   fsq.material=dnMat;fsq.render(renderer);renderer.autoClear=ac;renderer.setRenderTarget(rt);return true;}
-function denoiseNow(cb){
-  if(!denoiseToCanvas()){cb&&cb(null);return;}
+async function denoiseNow(cb){
+  const ok=await runDenoise();if(!ok||!frozen){cb&&cb(null);return;}
   cv.toBlob(b=>{if(b&&frozen&&!showOrig)setStill(b);else if(b&&frozen)stillBlob=b;dnBtns();cb&&cb(b);},'image/png');}
+/* ---------- odszumianie AI: Intel Open Image Denoise (sieć U-Net jak w Blenderze) przez WebGPU, biblioteka oidn-web ---------- */
+let oidnMod=null,aiAvail=null,dnBusy=false;const unets={};
+async function aiCheck(){if(aiAvail!==null)return aiAvail;try{aiAvail=!!(navigator.gpu&&await navigator.gpu.requestAdapter());}catch(e){aiAvail=false;}dnUI();return aiAvail;}
+function dnUI(){const ai=S.dnMethod==='ai';$('dnStrRow').style.display=ai?'none':'';
+  $('dnStatus').textContent=!ai?'':aiAvail===false?'Ta przeglądarka nie ma WebGPU – zostanie użyty filtr wygładzający.':aiAvail?'WebGPU dostępne – odszumianie AI gotowe.':'Sprawdzanie WebGPU…';}
+async function bytesFromPng(url){ // wagi sieci zapisane w pikselach PNG: 4 bajty długości + dane
+  const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);
+  const bmp=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
+  const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0);
+  const px=g.getImageData(0,0,c.width,c.height).data,n=px.length/4,raw=new Uint8Array(n*3);
+  for(let i=0;i<n;i++){raw[i*3]=px[i*4];raw[i*3+1]=px[i*4+1];raw[i*3+2]=px[i*4+2];}
+  const L=raw[0]|raw[1]<<8|raw[2]<<16|raw[3]<<24;return raw.slice(4,4+L).buffer;}
+async function getUnet(aux){const k=aux?'aux':'plain';if(unets[k])return unets[k];
+  oidnMod=oidnMod||await import('./oidn/oidn.js');
+  const buf=await bytesFromPng(aux?'oidn/rt_hdr_alb_nrm.png':'oidn/rt_hdr.png');
+  unets[k]=await oidnMod.initUNetFromBuffer(buf,undefined,{aux,hdr:true});return unets[k];}
+function readHDR(){const t=ptr._pathTracer.target,w=t.width,h=t.height;let f;
+  if(t.texture.type===THREE.FloatType){f=new Float32Array(w*h*4);renderer.readRenderTargetPixels(t,0,0,w,h,f);}
+  else{const u=new Uint16Array(w*h*4);renderer.readRenderTargetPixels(t,0,0,w,h,u);f=new Float32Array(u.length);for(let i=0;i<u.length;i++)f[i]=THREE.DataUtils.fromHalfFloat(u[i]);}
+  for(let i=3;i<f.length;i+=4)f[i]=1;return{w,h,f};}
+function renderAux(w,h){ // albedo (czyste kolory) i normalne w tym samym kadrze co ray-tracing
+  const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.UnsignedByteType});const saved=[];
+  scene.traverse(o=>{if(o.isMesh&&o.visible)saved.push([o,o.material]);});
+  const bg=scene.background,prev=renderer.getRenderTarget(),read=()=>{const u=new Uint8Array(w*h*4);renderer.readRenderTargetPixels(rt,0,0,w,h,u);return u;};
+  const conv=m=>{const b=new THREE.MeshBasicMaterial({color:m&&m.color?m.color.clone():0xffffff,map:m&&m.map||null,vertexColors:!!(m&&m.vertexColors),side:THREE.DoubleSide});
+    if(m&&m.userData&&m.userData.trans)b.color.set(0xffffff);if(m&&m.metalness>0.5)b.color.lerp(new THREE.Color(1,1,1),0.3);b.toneMapped=false;return b;};
+  const made=[];
+  for(const[o,m]of saved){o.material=Array.isArray(m)?m.map(x=>{const b=conv(x);made.push(b);return b;}):(made.push(conv(m)),made[made.length-1]);}
+  scene.background=hdrBgOn()?new THREE.Color(0.5,0.5,0.5):new THREE.Color(S.bg);renderer.setRenderTarget(rt);renderer.render(scene,cam);const al=read();
+  const nm=new THREE.MeshNormalMaterial({side:THREE.DoubleSide});for(const[o]of saved)o.material=nm;
+  scene.background=new THREE.Color(0,0,0);renderer.render(scene,cam);const nr=read();
+  for(const[o,m]of saved)o.material=m;scene.background=bg;renderer.setRenderTarget(prev);rt.dispose();nm.dispose();made.forEach(m=>m.dispose());
+  for(const u of[al,nr])for(let i=3;i<u.length;i+=4)u[i]=255;
+  return{al,nr};}
+const showMat=new THREE.ShaderMaterial({uniforms:{map:{value:null}},depthTest:false,depthWrite:false,
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader:'uniform sampler2D map;varying vec2 vUv;void main(){gl_FragColor=vec4(max(texture2D(map,vUv).rgb,0.),1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'});
+function drawHDR(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;
+  showMat.uniforms.map.value=t;const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.setRenderTarget(null);renderer.autoClear=false;
+  fsq.material=showMat;fsq.render(renderer);renderer.autoClear=ac;renderer.setRenderTarget(rt);t.dispose();}
+async function denoiseAI(){
+  const {w,h,f}=readHDR(),aux=!(S.fstop>0&&S.proj==='persp');
+  const unet=await getUnet(aux);let albedo,normal;
+  if(aux){const {al,nr}=renderAux(w,h);albedo=new ImageData(new Uint8ClampedArray(al.buffer),w,h);normal=new ImageData(new Uint8ClampedArray(nr.buffer),w,h);}
+  const out=await new Promise((res,rej)=>unet.tileExecute({color:{data:f,width:w,height:h},albedo,normal,done:o=>res(o),error:rej}));
+  {let bad=0;const d=out.data,st=Math.max(4,Math.floor(d.length/4000)*4);for(let i=0;i<d.length;i+=st)if(!(d[i]===d[i]))bad++;if(bad>2)throw new Error('sieć zwróciła nieprawidłowe dane');}
+  drawHDR(out.data,w,h);return true;}
+async function runDenoise(){ // rysuje odszumiony obraz na płótnie; true gdy się udało
+  if(!ptr||!PTL||dnBusy)return false;dnBusy=true;const hs=$('hs'),old=hs&&hs.textContent;
+  try{
+    if(S.dnMethod==='ai'&&await aiCheck()){if(hs)hs.textContent='Odszumianie AI…';
+      try{await denoiseAI();return true;}catch(e){console.warn('OIDN',e);$('dnStatus').textContent='Odszumianie AI nie zadziałało ('+(e&&e.message||e)+'). Użyto filtra.';}}
+    return denoiseToCanvas();
+  }finally{dnBusy=false;if(hs&&old)hs.textContent=old;}}
 function setStill(b){stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);const im=$('still');im.src=stillUrl;im.hidden=false;}
 let origUrl=null;
 function dnBtns(){const on=frozen&&!!origBlob;for(const id of['dnCmp','dnCmp2']){const b=$(id);b.hidden=id==='dnCmp'?!on:false;b.disabled=!on;b.textContent=showOrig?'Pokaż odszumiony':'Pokaż oryginał';}}
@@ -1261,6 +1329,7 @@ function drawCmap(clear){
 $('adapt').addEventListener('change',e=>{S.adapt=e.target.checked;save();ptSettings();});
 $('cmapOn').addEventListener('change',e=>{S.cmap=e.target.checked;save();drawCmap();});
 $('dnOn').addEventListener('change',e=>{S.dnOn=e.target.checked;save();});
+$('dnMethod').addEventListener('change',e=>{S.dnMethod=e.target.value;save();dnUI();if(S.dnMethod==='ai')aiCheck();if(frozen&&origBlob&&ptr&&!job){showOrig=false;denoiseNow();}});
 $('dnCmp').onclick=$('dnCmp2').onclick=()=>toggleOrig();
 $('rng').addEventListener('change',e=>{S.rng=e.target.value;save();if(ptr){ptr._pathTracer.material.setDefine('RANDOM_TYPE',S.rng==='strat'?2:0);ptr._pathTracer.material.needsUpdate=true;if(ptOn)ptSettings();}});
 $('adInt').addEventListener('change',e=>{S.adInt=e.target.value;save();if(ptOn)ptSettings();});
@@ -1322,7 +1391,7 @@ function finishJob(){
     jobWarn(ok?'':'Zapis nie doszedł do skutku. Użyj przycisku „Zapisz ponownie”.');};
   cv.toBlob(b=>{if(!job)return;
     if(S.dnOn&&b){job.orig=b;$('jobT').textContent='Odszumianie…';
-      setTimeout(()=>{if(!job)return;if(denoiseToCanvas()){jobPreview(true);cv.toBlob(d=>finish(d||b),'image/png');}else finish(b);},30);}
+      setTimeout(async()=>{if(!job)return;let ok=false;try{ok=await runDenoise();}catch(e){}if(!job)return;if(ok){jobPreview(true);cv.toBlob(d=>finish(d||b),'image/png');}else finish(b);},30);}
     else finish(b);},'image/png');}
 async function saveBlob(b,name){
   if(!b)return false;
@@ -1416,7 +1485,7 @@ function markChips(){
   $('ptBtn').setAttribute('aria-pressed',String(ptOn));$('pt').checked=ptOn;}
 function syncUI(){
   for(const k of Object.keys(fmt)){$(k).value=S[k];$(k).nextElementSibling.textContent=fmt[k](S[k]);}
-  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('dnOn').checked=S.dnOn;$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
+  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('dnOn').checked=S.dnOn;$('dnMethod').value=S.dnMethod||'filter';dnUI();$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
   $('bg').value=S.bg;$('fillCol').value=S.fillCol;$('rimCol').value=S.rimCol;$('ptMax').value=Math.min(400,S.ptMax);$('ptMaxN').value=S.ptMax;$('obj').value=S.obj;$('extra').value=S.extra;$('scene').value=S.scene;$('gen').value=S.gen;
   controls.autoRotate=S.spin&&!ptOn;markChips();}
 function hud(){
@@ -1470,7 +1539,7 @@ controls.addEventListener('end',()=>{updatePrompt();});
 controls.addEventListener('change',()=>{req();if(ptOn&&ptr){applyPTCam();ptr.updateCamera();}});
 
 /* start */
-syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));kick();if(S.hdr&&S.hdr!=='none')setHDR(S.hdr);
+syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));kick();aiCheck();if(S.hdr&&S.hdr!=='none')setHDR(S.hdr);
 /* podpowiedź znika po dotknięciu, po pierwszym ruchu w kadrze albo sama po 6 s */
 {const n=$('note'),hide=()=>{if(n.hidden||n.classList.contains('fade'))return;n.classList.add('fade');setTimeout(()=>{n.hidden=true;n.classList.remove('fade');},400);};
  n.title='Dotknij, aby zamknąć';n.addEventListener('click',hide);cv.addEventListener('pointerdown',hide);setTimeout(hide,6000);}
