@@ -735,8 +735,26 @@ function renderParts(){
   $('pcount').textContent=parts.length;
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   $('parts').innerHTML=parts.slice(0,400).map((p,i)=>{const m=Array.isArray(p.mesh.material)?p.mesh.material[0]:p.mesh.material;
-    return `<li><i style="background:#${m.color.getHexString()}"></i><span title="${esc(p.name)}">${esc(p.name)}</span><input type="checkbox" data-i="${i}" ${p.mesh.visible?'checked':''} aria-label="Widoczność: ${esc(p.name)}"></li>`}).join('')+(parts.length>400?`<li><span>…i ${parts.length-400} kolejnych</span></li>`:'');}
-$('parts').addEventListener('change',e=>{const i=e.target.dataset.i;if(i!=null){parts[i].mesh.visible=e.target.checked;if(ptOn)ptRebuild();}});
+    return `<li><i style="background:#${m.color.getHexString()}"></i><span title="${esc(p.name)}">${esc(p.name)}</span><input type="checkbox" data-i="${i}" ${p.hidden?'':'checked'} aria-label="Widoczność: ${esc(p.name)}"></li>`}).join('')+(parts.length>400?`<li><span>…i ${parts.length-400} kolejnych</span></li>`:'');}
+$('parts').addEventListener('change',e=>{const i=e.target.dataset.i;if(i!=null){parts[i].hidden=!e.target.checked;applyVis();if(ptOn)ptRebuild();}});
+/* biblioteka ray-tracingu nie obsługuje wielu materiałów w jednej siatce (bierze indeks siatki zamiast grupy),
+   więc na czas ray-tracingu części wielomateriałowe zastępowane są kopiami – po jednej siatce na materiał */
+function buildSubs(pt){
+  if(pt.sub!==undefined)return;pt.sub=null;
+  const m=pt.mesh,g=m.geometry;if(!Array.isArray(m.material)||!g.groups.length)return;
+  const idx=g.index?g.index.array:null,by=new Map();
+  for(const gr of g.groups){const mi=gr.materialIndex||0;if(!m.material[mi])continue;if(!by.has(mi))by.set(mi,[]);by.get(mi).push(gr);}
+  pt.sub=[];
+  for(const[mi,grs]of by){let n=0;for(const gr of grs)n+=gr.count;
+    const arr=(g.attributes.position.count>65535?new Uint32Array(n):new Uint16Array(n));let o=0;
+    for(const gr of grs){for(let k=0;k<gr.count;k++)arr[o++]=idx?idx[gr.start+k]:gr.start+k;}
+    const sg=new THREE.BufferGeometry();for(const a in g.attributes)sg.setAttribute(a,g.attributes[a]);sg.setIndex(new THREE.BufferAttribute(arr,1));
+    const sm=new THREE.Mesh(sg,m.material[mi]);sm.name=m.name+'#'+mi;sm.castShadow=sm.receiveShadow=true;
+    sm.position.copy(m.position);sm.quaternion.copy(m.quaternion);sm.scale.copy(m.scale);sm.visible=false;
+    m.parent.add(sm);pt.sub.push(sm);}}
+function applyVis(){for(const pt of parts){const v=!pt.hidden;
+  if(ptOn){buildSubs(pt);if(pt.sub){pt.mesh.visible=false;pt.sub.forEach(s=>s.visible=v);continue;}}
+  pt.mesh.visible=v;if(pt.sub)pt.sub.forEach(s=>s.visible=false);}}
 
 /* ---------- kamera ---------- */
 let viewDir=dirFrom(35,25);
@@ -937,7 +955,7 @@ function ptSettings(){
   if(ptFloor){ptFloor.material.roughness=1-S.gloss*0.95;}
   if(ptOn){setPause(false);applyPTCam();ptr.updateCamera();ptr.updateMaterials();ptr.reset();}}
 function ptRebuild(){
-  if(!ptr)return;cycloAim();busy(true,'Budowanie sceny do ray-tracingu…',0.7);
+  if(!ptr)return;cycloAim();applyVis();busy(true,'Budowanie sceny do ray-tracingu…',0.7);
   setPause(false);setTimeout(()=>{try{ptr.setScene(scene,cam);ptr.reset();}catch(e){console.error(e);}busy(false);},40);}
 async function setPT(on){
   if(on===ptOn)return;
@@ -952,7 +970,7 @@ async function setPT(on){
       scene.remove(floor,key,key.target,fillL,rim,topL,hemi);scene.add(ptRig,ptFloor);
       parts.forEach(p=>p.edges&&(p.edges.visible=false));
       scene.environment=ptEnv;ptLights();ptSettings();applyPTCam();
-      cycloAim();
+      cycloAim();applyVis();
       busy(true,'Budowanie sceny do ray-tracingu…',0.7);await new Promise(r=>setTimeout(r,40));
       ptr.setScene(scene,cam);ptr.updateEnvironment();ptr.reset();busy(false);setPause(false);lockControls();$('note').hidden=true;
     }catch(e){console.error(e);ptOn=false;S.pt=false;ptRestore();busy(true,'Ray-tracing niedostępny: '+(e.message||e),0);setTimeout(()=>busy(false),4500);}
@@ -961,7 +979,7 @@ async function setPT(on){
 function lockControls(){controls.enabled=!ptOn;controls.autoRotate=S.spin&&!ptOn;$('ptbar').classList.toggle('on',ptOn);if(!ptOn)setPick(false);}
 function ptRestore(){
   if(ptRig)scene.remove(ptRig,ptFloor);scene.add(floor,key,key.target,fillL,rim,topL,hemi);setPick(false);
-  scene.environment=roomEnv;lastBg='';applyMat();applyLight();}
+  scene.environment=roomEnv;lastBg='';applyVis();applyMat();applyLight();}
 $('ptBtn').onclick=()=>setPT(!ptOn);
 $('pt').addEventListener('change',e=>setPT(e.target.checked));
 $('qChips').addEventListener('click',e=>{const q=e.target.dataset.q;if(!q)return;S.ptQ=q;S.ptMax=QUAL[q].max;S.bounces=QUAL[q].b;syncUI();ptSettings();save();});
@@ -988,7 +1006,7 @@ cv.addEventListener('pointerup',e=>{
   const r=cv.getBoundingClientRect();
   cam.updateMatrixWorld();model.updateMatrixWorld(true);
   ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1),cam);
-  const hit=ray.intersectObjects(parts.filter(p=>p.mesh.visible).map(p=>p.mesh),false)[0];
+  const hit=ray.intersectObjects(parts.filter(p=>!p.hidden).map(p=>p.mesh),false)[0];
   if(!hit){$('pickV').animate([{transform:'translateX(-4px)'},{transform:'translateX(4px)'},{transform:'none'}],200);return;}
   focusPt=hit.point.clone();S.focus=0;setPick(false);syncUI();ptSettings();save();});
 let mk='';
