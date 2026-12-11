@@ -46,6 +46,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .views button{min-width:44px;min-height:34px;font-size:12px;border-radius:6px;border:0;background:rgba(255,255,255,.9);color:#0b0f0d;cursor:pointer;font-weight:500}
 .views button:hover{background:#fff;box-shadow:inset 0 0 0 2px var(--em)}
 .views button[aria-pressed=true]{background:#00a86b;color:#fff}
+.still{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .cmap{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none;display:none}
 .pickhint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#00a86b;color:#fff;font-weight:700;font-size:13px;padding:6px 12px;border-radius:6px;display:none;white-space:nowrap;z-index:4}
 .stage.pick .pickhint{display:block}
@@ -76,7 +77,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 </header>
 <main class="app">
   <section class="stage" id="stage">
-    <div class="frame" id="frame"><canvas id="cv"></canvas><canvas class="cmap" id="cmap"></canvas><div class="fmark" id="fmark"></div></div>
+    <div class="frame" id="frame"><canvas id="cv"></canvas><img class="still" id="still" alt="" hidden><canvas class="cmap" id="cmap"></canvas><div class="fmark" id="fmark"></div></div>
     <div class="pickhint">Dotknij części, na której ma być ostrość</div>
     <div class="ptbar" id="ptbar"><button id="pauseBtn">Zatrzymaj</button><button id="saveBtn">Zapisz obraz</button><button id="jobBtn2">Renderuj do pliku</button></div>
     <div class="note" id="note">Przykładowe złożenie: wałek z kołem zębatym. Wczytaj własny plik STEP, IGES, OBJ, FBX, GLB lub glTF (tekstury możesz dobrać od razu albo spakować razem w ZIP) lub upuść go tutaj.</div>
@@ -329,6 +330,7 @@ import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 {
 const $=id=>document.getElementById(id);
 const cv=$('cv'),frame=$('frame'),stage=$('stage');
+let looping=false,needR=3,frozen=false,stillBlob=null,stillUrl=null,doneN=0;
 
 /* ---------- stan ---------- */
 const DEF={proj:'persp',focal:50,fill:0.9,ar:1.5,spin:false,zup:true,mat:'orig',metal:0.25,rough:0.4,edges:false,
@@ -458,7 +460,7 @@ function setModel(g,name){
   $('obj').placeholder=name?'np. '+name:'np. zespół napędu z kołem zębatym';
   focusPt=null;layout();applyMat();renderParts();fit();updatePrompt();if(ptOn){applyLight();ptRebuild();}}
 
-function layout(){
+function layout(){req();
   orient.rotation.x=S.zup?-Math.PI/2:0;model.scale.setScalar(1);model.position.set(0,0,0);
   orient.updateMatrixWorld(true);
   const b=new THREE.Box3().setFromObject(model),sz=b.getSize(new THREE.Vector3());
@@ -721,7 +723,7 @@ async function tgaToPng(u8){
 $('unit').addEventListener('change',e=>{fileUnit=+e.target.value;renderDims();if(ptOn)ptSettings();});
 
 /* ---------- materiały, części, krawędzie ---------- */
-function applyMat(){
+function applyMat(){req();
   const p=MATS[S.mat];
   for(const pt of parts){const mats=Array.isArray(pt.mesh.material)?pt.mesh.material:[pt.mesh.material];
     mats.forEach((m,i)=>{const o=pt.orig[i]||{},og=S.mat==='orig';m.color.copy(p.c?new THREE.Color(p.c):pt.cols[i]);
@@ -752,14 +754,14 @@ function buildSubs(pt){
     const sm=new THREE.Mesh(sg,m.material[mi]);sm.name=m.name+'#'+mi;sm.castShadow=sm.receiveShadow=true;
     sm.position.copy(m.position);sm.quaternion.copy(m.quaternion);sm.scale.copy(m.scale);sm.visible=false;
     m.parent.add(sm);pt.sub.push(sm);}}
-function applyVis(){for(const pt of parts){const v=!pt.hidden;
+function applyVis(){req();for(const pt of parts){const v=!pt.hidden;
   if(ptOn){buildSubs(pt);if(pt.sub){pt.mesh.visible=false;pt.sub.forEach(s=>s.visible=v);continue;}}
   pt.mesh.visible=v;if(pt.sub)pt.sub.forEach(s=>s.visible=false);}}
 
 /* ---------- kamera ---------- */
 let viewDir=dirFrom(35,25);
 function aspect(){return S.ar;}
-function fit(dir){
+function fit(dir){req();
   if(dir)viewDir.copy(dir).normalize();
   else if(cam===persp||cam===ortho){viewDir.copy(cam.position).sub(controls.target);if(viewDir.lengthSq()<1e-6)viewDir=dirFrom(35,25);viewDir.normalize();}
   const P=S.proj;
@@ -789,7 +791,7 @@ $('views').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;
 
 /* ---------- światło ---------- */
 let lastBg='';
-function applyLight(){
+function applyLight(){req();
   renderer.toneMappingExposure=S.expo;scene.environmentIntensity=S.env;
   for(const p of parts){const ms=Array.isArray(p.mesh.material)?p.mesh.material:[p.mesh.material];ms.forEach(m=>m.envMapIntensity=S.env);}
   const R=6,c=center;
@@ -865,7 +867,7 @@ async function deliver(url,name){
 $('modalX').onclick=()=>$('modal').classList.remove('on');
 const fname=s=>'step-ai-'+s+'-'+new Date().toLocaleDateString('sv').replace(/-/g,'')+'.png';
 const shot=w=>ptOn?cv.toDataURL('image/png'):snap(w);
-$('pngBtn').onclick=$('png2').onclick=()=>deliver(shot(2048),fname(ptOn?'raytracing':'render'));
+$('pngBtn').onclick=$('png2').onclick=()=>{if(ptOn&&frozen&&stillBlob){saveBlob(stillBlob,fname('raytracing'));return;}deliver(shot(2048),fname(ptOn?'raytracing':'render'));};
 $('depthBtn').onclick=()=>deliver(snap(1536,true),fname('glebia'));
 $('copyBtn').onclick=async()=>{const t=$('prompt').value+'\n\nNegative: '+$('neg').value;
   try{await navigator.clipboard.writeText(t);$('copyBtn').textContent='Skopiowano ✓';}catch(e){$('prompt').select();$('copyBtn').textContent='Zaznaczono – skopiuj ręcznie';}
@@ -974,7 +976,7 @@ async function setPT(on){
       busy(true,'Budowanie sceny do ray-tracingu…',0.7);await new Promise(r=>setTimeout(r,40));
       ptr.setScene(scene,cam);ptr.updateEnvironment();ptr.reset();busy(false);setPause(false);lockControls();$('note').hidden=true;
     }catch(e){console.error(e);ptOn=false;S.pt=false;ptRestore();busy(true,'Ray-tracing niedostępny: '+(e.message||e),0);setTimeout(()=>busy(false),4500);}
-  }else{ptOn=false;S.pt=false;ptRestore();}
+  }else{ptOn=false;S.pt=false;ptPaused=false;unfreeze();ptRestore();}
   lockControls();resize();hud();syncUI();save();}
 function lockControls(){controls.enabled=!ptOn;controls.autoRotate=S.spin&&!ptOn;$('ptbar').classList.toggle('on',ptOn);if(!ptOn)setPick(false);}
 function ptRestore(){
@@ -986,9 +988,23 @@ $('qChips').addEventListener('click',e=>{const q=e.target.dataset.q;if(!q)return
 $('fChips').addEventListener('click',e=>{const f=e.target.dataset.s;if(f==null)return;S.fstop=+f;syncUI();ptSettings();hud();save();});
 $('bChips').addEventListener('click',e=>{const b=e.target.dataset.b;if(b==null)return;S.blades=+b;syncUI();ptSettings();save();});
 /* pauza i zapis */
-function setPause(v){ptPaused=v;for(const id of['pauseBtn','pauseBtn2'])$(id).textContent=v?'Wznów':'Zatrzymaj';}
+function setPause(v){ptPaused=v;for(const id of['pauseBtn','pauseBtn2'])$(id).textContent=v?'Wznów':'Zatrzymaj';
+  if(job)return;if(v&&ptOn)freezeNow('pause');else if(!v)unfreeze();}
+/* po zakończeniu (lub pauzie) ray-tracing przestaje liczyć: obraz zostaje jako zdjęcie, pętla staje,
+   a ruch kamery albo zmiana ustawień przełącza do zwykłego podglądu */
+function freezeNow(reason){
+  if(frozen)return;frozen=true;$('pauseBtn').hidden=reason==='done';
+  cv.toBlob(b=>{if(!b||!frozen)return;stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);const im=$('still');im.src=stillUrl;im.hidden=false;},'image/png');
+  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
+function unfreeze(){if(!frozen&&$('still').hidden)return;frozen=false;doneN=0;$('still').hidden=true;$('pauseBtn').hidden=false;stillBlob=null;kick();}
+function exitFrozen(){if(ptOn&&frozen&&!job){setPT(false);return true;}return false;}
+cv.addEventListener('pointerdown',()=>{exitFrozen();},true);
+$('views').addEventListener('click',()=>{exitFrozen();},true);
+for(const id of['p-model','p-cam','p-light'])for(const ev of['input','change','click'])$(id).addEventListener(ev,e=>{
+  if(ev==='click'&&!e.target.closest('button'))return;exitFrozen();},true);
 $('pauseBtn').onclick=$('pauseBtn2').onclick=()=>{if(!ptOn){setPT(true);return;}setPause(!ptPaused);};
 $('saveBtn').onclick=$('saveBtn2').onclick=()=>{if(!ptOn){deliver(snap(2048),fname('render'));return;}
+  if(frozen&&stillBlob){saveBlob(stillBlob,fname('raytracing-'+Math.floor(ptr.samples)+'spp'));return;}
   deliver(cv.toDataURL('image/png'),fname('raytracing-'+Math.floor(ptr.samples)+'spp'));};
 /* wybór punktu ostrości – działa w podglądzie i w ray-tracingu */
 function setPick(v){picking=v;stage.classList.toggle('pick',v);$('pickV').setAttribute('aria-pressed',String(v));
@@ -1136,6 +1152,7 @@ function finishJob(){
   $('jobT').textContent='Zapisywanie…';$('jobNow').hidden=true;jobPreview(true);
   cv.toBlob(async b=>{
     if(!job)return;job.blob=b;job.state='done';awakeOff();
+    frozen=true;stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);$('still').src=stillUrl;$('still').hidden=false;$('pauseBtn').hidden=true;
     $('jobT').textContent='Gotowe: '+job.name;$('jobB').style.width='100%';$('jobCancel').hidden=true;$('jobSave').hidden=false;$('jobClose').hidden=false;
     const ok=await saveBlob(b,job.name);
     jobWarn(ok?'':'Zapis nie doszedł do skutku. Użyj przycisku „Zapisz ponownie”.');},'image/png');}
@@ -1144,8 +1161,8 @@ async function saveBlob(b,name){
   if(downloads){try{await downloads.save({filename:name,data:b});return true;}catch(e){return false;}}
   $('modalImg').src=URL.createObjectURL(b);$('modal').classList.add('on');return true;}
 function endJob(){
-  if(!job)return;job=null;awakeOff();$('jobOv').classList.remove('on');
-  resize();ptSettings();ptr.tiles.set(2,2);}
+  if(!job)return;const fin=job.state==='done';job=null;awakeOff();$('jobOv').classList.remove('on');ptr.tiles.set(2,2);
+  if(fin){resize();if($('hs'))$('hs').textContent='Render zapisany ✓ · ruch kamery wraca do podglądu';}else{ptPaused=false;setPT(false);}}
 $('jobBtn').onclick=$('jobBtn2').onclick=()=>startJob();
 $('jobNow').onclick=()=>finishJob();
 $('jobCancel').onclick=()=>endJob();
@@ -1192,10 +1209,10 @@ for(const k of Object.keys(fmt)){$(k).addEventListener('input',e=>{S[k]=+e.targe
   else if(k==='metal'||k==='rough'){matTouched=true;applyMat();}else if(k==='focal'||k==='fill'){if(k==='focal'&&S.proj!=='persp'){S.proj='persp';syncUI();}fit();}else applyLight();
   if(LIGHT_KEYS.includes(k)){S.light='';markChips();}updatePrompt();save();});}
 for(const k of['shOn','grad','edges','spin','zup']){$(k).addEventListener('change',e=>{S[k]=e.target.checked;
-  if(k==='zup'&&ptOn){layout();fit();ptLights();ptRebuild();}else if(k==='edges')applyMat();else if(k==='shOn'&&ptOn){ptLights();ptRebuild();}else if(k==='spin')controls.autoRotate=S.spin&&!ptOn;else if(k==='zup'){layout();fit();applyLight();}else{applyLight();S.light='';markChips();}updatePrompt();save();});}
+  if(k==='zup'&&ptOn){layout();fit();ptLights();ptRebuild();}else if(k==='edges')applyMat();else if(k==='shOn'&&ptOn){ptLights();ptRebuild();}else if(k==='spin'){controls.autoRotate=S.spin&&!ptOn;req();}else if(k==='zup'){layout();fit();applyLight();}else{applyLight();S.light='';markChips();}updatePrompt();save();});}
 for(const k of['bg','fillCol','rimCol'])$(k).addEventListener('input',e=>{S[k]=e.target.value;S.light='';markChips();applyLight();updatePrompt();save();});
-$('ptMax').addEventListener('input',e=>{S.ptMax=+e.target.value;$('ptMaxN').value=S.ptMax;S.ptQ='';markChips();save();});
-$('ptMaxN').addEventListener('change',e=>{let v=Math.round(+e.target.value);if(!(v>0))v=S.ptMax;v=Math.min(100000,Math.max(1,v));S.ptMax=v;e.target.value=v;$('ptMax').value=Math.min(400,v);S.ptQ='';markChips();save();});
+$('ptMax').addEventListener('input',e=>{S.ptMax=+e.target.value;contIfMore();$('ptMaxN').value=S.ptMax;S.ptQ='';markChips();save();});
+$('ptMaxN').addEventListener('change',e=>{let v=Math.round(+e.target.value);if(!(v>0))v=S.ptMax;v=Math.min(100000,Math.max(1,v));S.ptMax=v;contIfMore();e.target.value=v;$('ptMax').value=Math.min(400,v);S.ptQ='';markChips();save();});
 for(const k of['obj','extra']){$(k).addEventListener('input',e=>{S[k]=e.target.value;updatePrompt();save();});}
 for(const k of['scene','gen']){$(k).addEventListener('change',e=>{S[k]=e.target.value;updatePrompt();save();});}
 $('projChips').addEventListener('click',e=>{const p=e.target.dataset.p;if(!p)return;S.proj=p;syncUI();fit(p==='persp'||p==='ortho'?undefined:null);updatePrompt();save();});
@@ -1228,7 +1245,7 @@ stage.addEventListener('drop',e=>{e.preventDefault();stage.classList.remove('ove
 /* rozmiar kadru */
 function setCamAspect(a){persp.aspect=a;persp.updateProjectionMatrix();
   const h=(ortho.top-ortho.bottom)/2;if(S.ar>=1){ortho.left=-h*a;ortho.right=h*a;}else{const w=(ortho.right-ortho.left)/2;ortho.top=w/a;ortho.bottom=-w/a;}ortho.updateProjectionMatrix();}
-function resize(){
+function resize(){req();
   if(job)return;
   renderer.setPixelRatio(targetPR());
   const W=stage.clientWidth-24,H=stage.clientHeight-24;let w=Math.min(W,H*S.ar),h=w/S.ar;
@@ -1238,20 +1255,30 @@ const ro=new ResizeObserver(resize);ro.observe(stage);
 
 /* pętla */
 let fr=0,ptDone=false;
+function kick(){if(!looping){looping=true;requestAnimationFrame(loop);}}
+function req(){needR=Math.max(needR,2);kick();}
+function contIfMore(){if(ptOn&&frozen&&!ptPaused&&!job&&ptr&&ptr.samples<S.ptMax)unfreeze();}
 function loop(){
-  if(ptOn&&ptr){const done=ptr.samples>=S.ptMax||(adOn()&&AD.m>0&&AD.frac>=0.999);if(done!==ptDone){ptDone=done;drawCmap(done);}ptr.pausePathTracing=(ptPaused&&!job)||done||(job&&job.state!=='run');ptr.renderSample();adTick();updMark();
+  if(ptOn&&ptr){
+    if(frozen||(job&&job.state!=='run')){looping=false;return;}
+    const done=ptr.samples>=S.ptMax||(adOn()&&AD.m>0&&AD.frac>=0.999);if(done!==ptDone){ptDone=done;drawCmap(done);}ptr.pausePathTracing=(ptPaused&&!job)||done;ptr.renderSample();adTick();updMark();
     if(job){jobTick(done);requestAnimationFrame(loop);return;}
-    if(++fr%8===0&&$('hs'))$('hs').textContent=ptr.isCompiling?'Kompilacja shadera…':`Ray-tracing · ${Math.min(S.ptMax,Math.floor(ptr.samples))} / ${S.ptMax}`+(adOn()&&AD.m>0?` · ${Math.round(AD.frac*100)}% gotowe`:'')+(done?' ✓':ptPaused?' · wstrzymano':'');
+    if(done){if(++doneN>2){freezeNow('done');looping=false;return;}}else doneN=0;
+    if(++fr%8===0&&$('hs'))$('hs').textContent=ptr.isCompiling?'Kompilacja shadera…':`Ray-tracing · ${Math.min(S.ptMax,Math.floor(ptr.samples))} / ${S.ptMax}`+(adOn()&&AD.m>0?` · ${Math.round(AD.frac*100)}% gotowe`:'');
     requestAnimationFrame(loop);return;}
-  controls.update();updMark();
+  // podgląd: rysuj tylko, gdy coś się zmienia (ruch kamery, ustawienia, obrót automatyczny)
+  const moved=controls.update();updMark();
+  if(!(moved||needR>0||controls.autoRotate)){looping=false;return;}
+  if(needR>0)needR--;
   if(cam===persp){const d=persp.position.distanceTo(controls.target);persp.near=Math.max(0.005,d-radius*3);persp.far=d+radius*8;persp.updateProjectionMatrix();}
   renderer.render(scene,cam);requestAnimationFrame(loop);}
+controls.addEventListener('start',()=>req());
 controls.addEventListener('end',()=>{updatePrompt();});
-controls.addEventListener('change',()=>{if(ptOn&&ptr){applyPTCam();ptr.updateCamera();}});
+controls.addEventListener('change',()=>{req();if(ptOn&&ptr){applyPTCam();ptr.updateCamera();}});
 
 /* start */
 if(S.jobRes==='custom')S.ar=S.jobW/S.jobH;
-syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));loop();
+syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));kick();
 (async()=>{try{if(window.claude){downloads=await claude.use('downloads');sample=await claude.use('sample');if(sample)$('aiBtn').hidden=false;}}catch(e){}})();
 }
 </script>
