@@ -1,4 +1,3 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <!DOCTYPE html>
 <html lang="pl">
 <head>
@@ -245,11 +244,9 @@ textarea{min-height:110px;resize:vertical;font-size:14px;line-height:1.45}
       <div class="row"><label for="bounces">Odbicia światła</label><input type="range" id="bounces" min="1" max="12" step="1"><output for="bounces"></output></div>
       <h3>Redukcja szumu</h3>
       <div class="sw"><label for="dnOn">Odszumiaj gotowy obraz</label><input type="checkbox" id="dnOn"></div>
-      <div class="row" style="grid-template-columns:118px minmax(0,1fr)"><label for="dnMethod">Metoda</label><select id="dnMethod"><option value="filter">Filtr wygładzający</option><option value="ai">AI – Open Image Denoise (eksperymentalne)</option></select></div>
       <p class="hint" id="dnStatus" style="margin:0 0 6px"></p>
-      <div class="row" id="dnStrRow"><label for="dnStr">Siła filtra</label><input type="range" id="dnStr" min="1" max="10" step="1"><output for="dnStr"></output></div>
       <div class="acts" style="margin-top:4px"><button class="btn" id="dnCmp2" disabled>Pokaż oryginał</button></div>
-      <p class="hint">AI to sieć neuronowa Intel Open Image Denoise, ta sama co w Blenderze. Dostaje obraz HDR oraz czyste kolory materiałów i kierunki powierzchni, więc usuwa szum, zachowując krawędzie, faktury i odbicia. Działa na kartach z WebGPU (nowsze Chrome i Edge, także na Androidzie). Pierwsze użycie pobiera model (~1,8 MB). Przy włączonej głębi ostrości AI pracuje bez obrazów pomocniczych, bo rozmyte tło by im nie odpowiadało. Filtr wygładzający jest prostszy i działa wszędzie, ale tylko rozmywa ziarno. Przycisk porównania pokazuje obraz przed odszumieniem.</p>
+      <p class="hint">Odszumianie robi sieć neuronowa Intel Open Image Denoise – ta sama, której używa Blender. Dostaje obraz HDR z ray-tracingu oraz czyste kolory materiałów i kierunki powierzchni, więc usuwa ziarno, zachowując krawędzie, faktury i odbicia. Liczy na karcie graficznej telefonu (WebGL2), kawałkami, więc duży obraz może potrwać kilkanaście–kilkadziesiąt sekund. Pierwsze użycie pobiera model (~1,8 MB). Przy włączonej głębi ostrości sieć pracuje bez obrazów pomocniczych, bo rozmyte tło by im nie odpowiadało. Przycisk porównania pokazuje obraz przed odszumieniem.</p>
       <h3>Głębia ostrości</h3>
       <div class="chips" id="fChips"><button data-s="0">Wyłączona</button><button data-s="0.95">f/0.95</button><button data-s="1.4">f/1.4</button><button data-s="2.8">f/2.8</button><button data-s="5.6">f/5.6</button><button data-s="11">f/11</button></div>
       <div class="acts" style="margin:4px 0 8px"><button class="btn" id="pickBtn2">Wskaż punkt ostrości</button><button class="btn" id="pickReset">Środek modelu</button></div>
@@ -911,8 +908,11 @@ function softboxHDR(){ // studio fotograficzne: ciemne tło, duże softboxy i pa
   t.colorSpace=THREE.LinearSRGBColorSpace;t.magFilter=t.minFilter=THREE.LinearFilter;t.needsUpdate=true;return t;}
 // panoramy HDR zapisane jako PNG z kodowaniem RGBE: górna połowa = mantysy RGB, dolna = wykładnik w kanale R
 async function rgbePng(url){
-  const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);
-  const bmp=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
+  let r;try{r=await fetch(url);}catch(e){throw new Error(`nie można pobrać pliku ${url} (${e.message||e})`);}
+  if(!r.ok)throw new Error(r.status===404?`brak pliku ${url} – sprawdź, czy folder „hdr” z panoramami leży obok index.html`:`plik ${url} zwrócił błąd HTTP ${r.status}`);
+  const blob=await r.blob();let bmp;
+  try{bmp=await createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none'});}
+  catch(e){bmp=await new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>rej(new Error(`nie można odczytać obrazu ${url}`));im.src=URL.createObjectURL(blob);});}
   const w=bmp.width,h=bmp.height/2,c=document.createElement('canvas');c.width=w;c.height=h*2;
   const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0);const px=g.getImageData(0,0,w,h*2).data;
   const d=new Float32Array(w*h*4),off=w*h*4;
@@ -943,7 +943,7 @@ function envApply(){
   else{scene.backgroundBlurriness=0;scene.backgroundIntensity=1;}}
 async function setHDR(name){
   S.hdr=name;save();markChips();
-  try{await hdrLoad(name);}catch(e){console.error(e);busy(true,'Nie udało się wczytać otoczenia HDR.',0);setTimeout(()=>busy(false),3000);S.hdr='none';}
+  try{await hdrLoad(name);}catch(e){console.error(e);busy(true,'Nie udało się wczytać otoczenia HDR: '+(e&&e.message||e),0);setTimeout(()=>busy(false),7000);S.hdr='none';markChips();save();}
   if(S.hdr!==name)return;lastBg='';applyLight();
   if(ptOn){ptRebuild();}
   updatePrompt();}
@@ -1150,39 +1150,161 @@ function freezeNow(reason){
   const dn=reason==='done'&&S.dnOn;
   cv.toBlob(b=>{if(!b||!frozen)return;
     if(dn){origBlob=b;denoiseNow();}else setStill(b);},'image/png');
-  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek${dn?(S.dnMethod==='ai'&&aiAvail?' · odszumiono AI':' · odszumiono'):''} · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
-/* redukcja szumu: filtr „smart denoise” z biblioteki ray-tracera, liczony na zakumulowanym obrazie HDR */
-let dnMat=null,origBlob=null,showOrig=false;
-// promień filtra = round(kSigma*sigma) ≤ 6 px, żeby jedno przejście nie trwało na telefonie za długo
-function dnParams(m){const k=S.dnStr;m.uniforms.sigma.value=1+k*0.3;m.uniforms.kSigma.value=1.5;m.uniforms.threshold.value=0.06+k*0.045;}
-function denoiseToCanvas(){
-  if(!ptr||!PTL)return false;dnMat=dnMat||new PTL.DenoiseMaterial();dnParams(dnMat);
-  dnMat.uniforms.map.value=ptr._pathTracer.target.texture;
-  const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.setRenderTarget(null);renderer.autoClear=false;
-  fsq.material=dnMat;fsq.render(renderer);renderer.autoClear=ac;renderer.setRenderTarget(rt);return true;}
-async function denoiseNow(cb){
-  const ok=await runDenoise();if(!ok||!frozen){cb&&cb(null);return;}
-  cv.toBlob(b=>{if(b&&frozen&&!showOrig)setStill(b);else if(b&&frozen)stillBlob=b;dnBtns();cb&&cb(b);},'image/png');}
-/* ---------- odszumianie AI: Intel Open Image Denoise (sieć U-Net jak w Blenderze) przez WebGPU, biblioteka oidn-web ---------- */
-let oidnMod=null,aiAvail=null,dnBusy=false;const unets={};
-async function aiCheck(){if(aiAvail!==null)return aiAvail;try{aiAvail=!!(navigator.gpu&&await navigator.gpu.requestAdapter());}catch(e){aiAvail=false;}dnUI();return aiAvail;}
-function dnUI(){const ai=S.dnMethod==='ai';$('dnStrRow').style.display=ai?'none':'';
-  $('dnStatus').textContent=!ai?'':aiAvail===false?'Ta przeglądarka nie ma WebGPU – zostanie użyty filtr wygładzający.':aiAvail?'WebGPU dostępne – odszumianie AI gotowe.':'Sprawdzanie WebGPU…';}
+  if($('hs'))$('hs').textContent=reason==='done'?`Ray-tracing gotowy ✓ ${Math.floor(ptr.samples)} próbek${dn?' · odszumianie AI':''} · ruch kamery wraca do podglądu`:`Wstrzymano przy ${Math.floor(ptr.samples)} próbkach`;}
+let origBlob=null,showOrig=false,dnBusy=false;
+/* ---------- Odszumianie AI: sieć U-Net z Intel Open Image Denoise (ta sama co w Blenderze),
+   wykonywana na karcie graficznej przez WebGL2 — działa wszędzie tam, gdzie działa ray-tracing. */
+const DN_PU={a:1412.83765,b:1.64593172,c:0.431384981,d:-0.00294139609,e:0.192653254,f:0.00626026094,g:0.998620152,y0:1.5794576e-06,y1:0.0322087631,x0:0.00223151711,x1:0.370974749};
+function dnPuF(y){return y<=DN_PU.y0?DN_PU.a*y:y<=DN_PU.y1?DN_PU.b*Math.pow(y,DN_PU.c)+DN_PU.d:DN_PU.e*Math.log(y+DN_PU.f)+DN_PU.g;}
+const DN_NS=1/dnPuF(65504);
+function dnPuI(x){const y=x/DN_NS;return y<=DN_PU.x0?y/DN_PU.a:y<=DN_PU.x1?Math.pow(Math.max(y-DN_PU.d,0)/DN_PU.b,1/DN_PU.c):Math.exp((y-DN_PU.g)/DN_PU.e)-DN_PU.f;}
+function dnHalf(h){const s=h&0x8000?-1:1,e=(h>>10)&31,f=h&1023;return e===0?s*f*5.960464477539063e-8:e===31?(f?NaN:s*Infinity):s*Math.pow(2,e-15)*(1+f/1024);}
+function parseTZA(buf){
+  const v=new DataView(buf);let o=0;const r=n=>{let x;if(n===1)x=v.getUint8(o);else if(n===2)x=v.getUint16(o,true);else if(n===4)x=v.getUint32(o,true);else x=Number(v.getBigUint64(o,true));o+=n;return x;};
+  if(r(2)!==0x41D7)throw new Error('uszkodzony plik wag sieci');r(1);r(1);o=r(8);const n=r(4),T={},u8=new Uint8Array(buf);
+  for(let i=0;i<n;i++){const L=r(2);const name=new TextDecoder().decode(u8.subarray(o,o+L));o+=L;const nd=r(1),dims=[];for(let k=0;k<nd;k++)dims.push(r(4));o+=nd;
+    const dt=String.fromCharCode(r(1)),off=r(8),cnt=dims.reduce((a,b)=>a*b,1),d=new Float32Array(cnt);
+    if(dt==='h'){const hv=new DataView(buf,off,cnt*2);for(let k=0;k<cnt;k++)d[k]=dnHalf(hv.getUint16(k*2,true));}else d.set(new Float32Array(buf.slice(off,off+cnt*4)));
+    T[name]={dims,d};}
+  return T;}
+
+const DN_VS=`#version 300 es
+void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}`;
+const dnConvFS=n=>`#version 300 es
+precision highp float;precision highp int;precision highp sampler2DArray;precision highp sampler2D;
+uniform sampler2DArray A,B;uniform sampler2D W;uniform int gA,gB,upA,og0,relu;uniform ivec2 size;uniform vec4 bias[${n}];
+${n===4?'layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;layout(location=2) out vec4 o2;layout(location=3) out vec4 o3;':'out vec4 o0;'}
+void main(){ivec2 p=ivec2(gl_FragCoord.xy);int G=gA+gB;
+  vec4 s0=bias[0]${n===4?',s1=bias[1],s2=bias[2],s3=bias[3]':''};
+  for(int t=0;t<9;t++){ivec2 q=p+ivec2(t-(t/3)*3-1,t/3-1);
+    if(q.x<0||q.y<0||q.x>=size.x||q.y>=size.y)continue;
+    ivec2 qa=upA==1?q/2:q;
+    for(int g=0;g<G;g++){vec4 v=g<gA?texelFetch(A,ivec3(qa,g),0):texelFetch(B,ivec3(q,g-gA),0);int c=g*4;
+      int r=og0*9+t;s0+=mat4(texelFetch(W,ivec2(c,r),0),texelFetch(W,ivec2(c+1,r),0),texelFetch(W,ivec2(c+2,r),0),texelFetch(W,ivec2(c+3,r),0))*v;
+      ${n===4?`r+=9;s1+=mat4(texelFetch(W,ivec2(c,r),0),texelFetch(W,ivec2(c+1,r),0),texelFetch(W,ivec2(c+2,r),0),texelFetch(W,ivec2(c+3,r),0))*v;
+      r+=9;s2+=mat4(texelFetch(W,ivec2(c,r),0),texelFetch(W,ivec2(c+1,r),0),texelFetch(W,ivec2(c+2,r),0),texelFetch(W,ivec2(c+3,r),0))*v;
+      r+=9;s3+=mat4(texelFetch(W,ivec2(c,r),0),texelFetch(W,ivec2(c+1,r),0),texelFetch(W,ivec2(c+2,r),0),texelFetch(W,ivec2(c+3,r),0))*v;`:''}
+    }}
+  if(relu==1){s0=max(s0,0.);${n===4?'s1=max(s1,0.);s2=max(s2,0.);s3=max(s3,0.);':''}}
+  o0=s0;${n===4?'o1=s1;o2=s2;o3=s3;':''}}`;
+const dnPoolFS=`#version 300 es
+precision highp float;precision highp int;precision highp sampler2DArray;
+uniform sampler2DArray A;uniform int l0;
+layout(location=0) out vec4 o0;layout(location=1) out vec4 o1;layout(location=2) out vec4 o2;layout(location=3) out vec4 o3;
+vec4 m(int l){ivec2 p=ivec2(gl_FragCoord.xy)*2;return max(max(texelFetch(A,ivec3(p,l),0),texelFetch(A,ivec3(p+ivec2(1,0),l),0)),max(texelFetch(A,ivec3(p+ivec2(0,1),l),0),texelFetch(A,ivec3(p+ivec2(1,1),l),0)));}
+void main(){o0=m(l0);o1=m(l0+1);o2=m(l0+2);o3=m(l0+3);}`;
+
+// sieć: [nazwa, źródło A, czy A powiększane ×2, źródło B, wyjście, poziom (rozdzielczość /2^poziom)]
+const DN_NET=[['enc_conv0','in',0,null,'F8',0],['enc_conv1','F8',0,null,'F16',0],['pool','F16',0,null,'p1',1],
+ ['enc_conv2','p1',0,null,'H16a',1],['pool','H16a',0,null,'p2',2],['enc_conv3','p2',0,null,'Q24a',2],['pool','Q24a',0,null,'p3',3],
+ ['enc_conv4','p3',0,null,'E28a',3],['pool','E28a',0,null,'p4',4],['enc_conv5a','p4',0,null,'S24a',4],['enc_conv5b','S24a',0,null,'S24b',4],
+ ['dec_conv4a','S24b',1,'p3','E28a',3],['dec_conv4b','E28a',0,null,'E28b',3],
+ ['dec_conv3a','E28b',1,'p2','Q24a',2],['dec_conv3b','Q24a',0,null,'Q24b',2],
+ ['dec_conv2a','Q24b',1,'p1','H16a',1],['dec_conv2b','H16a',0,null,'H16b',1],
+ ['dec_conv1a','H16b',1,'in','F16',0],['dec_conv1b','F16',0,null,'F8',0],['dec_conv0','F8',0,null,'out',0]];
+const DN_BUFS={in:[3,0],F8:[8,0],F16:[16,0],p1:[8,1],H16a:[16,1],H16b:[16,1],p2:[12,2],Q24a:[24,2],Q24b:[24,2],p3:[16,3],E28a:[28,3],E28b:[28,3],p4:[20,4],S24a:[24,4],S24b:[24,4]};
+
+class GLDenoiser{
+  constructor(T,aux,{tile=512,overlap=64}={}){
+    this.aux=aux;this.TS=tile;this.OV=overlap;
+    const cv=document.createElement('canvas');cv.width=cv.height=1;
+    const gl=cv.getContext('webgl2',{antialias:false,depth:false,stencil:false,alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:false,powerPreference:'high-performance'});
+    if(!gl)throw new Error('brak WebGL2');if(!gl.getExtension('EXT_color_buffer_float'))throw new Error('karta graficzna nie obsługuje obliczeń float');
+    if(gl.getParameter(gl.MAX_DRAW_BUFFERS)<4)throw new Error('za mało buforów rysowania');
+    this.gl=gl;this.cv=cv;
+    const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error('shader: '+gl.getShaderInfoLog(o));return o;};
+    const prog=fs=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,DN_VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+      if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('program: '+gl.getProgramInfoLog(p));const u={};
+      for(let i=0,n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i<n;i++){const nm=gl.getActiveUniform(p,i).name.replace('[0]','');u[nm]=gl.getUniformLocation(p,nm);}return{p,u};};
+    this.P4=prog(dnConvFS(4));this.P1=prog(dnConvFS(1));this.PP=prog(dnPoolFS);
+    this.vao=gl.createVertexArray();this.fb=gl.createFramebuffer();
+    // wagi: dla każdej warstwy tekstura RGBA32F, kolumna = kanał wejściowy, wiersz = (grupa wyjść*9 + tap)
+    this.L={};
+    const ch={in:aux?9:3,F8:32,F16:32,p1:32,H16a:48,p2:48,Q24a:64,p3:64,E28a:80,p4:80,S24a:96,S24b:96};
+    const chOut={enc_conv0:32,enc_conv1:32,enc_conv2:48,enc_conv3:64,enc_conv4:80,enc_conv5a:96,enc_conv5b:96,dec_conv4a:112,dec_conv4b:112,dec_conv3a:96,dec_conv3b:96,dec_conv2a:64,dec_conv2b:64,dec_conv1a:64,dec_conv1b:32,dec_conv0:3};
+    // ile kanałów ma źródło A w chwili użycia (bufory są współdzielone)
+    const live={};for(const [nm,a,up,b,out] of DN_NET){
+      const cA=live[a]??ch[a],cB=b?(live[b]??ch[b]):0;
+      if(nm!=='pool'){const w=T[nm+'.weight'],bi=T[nm+'.bias'],[O,I]=w.dims;if(I!==cA+cB)throw new Error('niezgodna sieć '+nm+' '+I+'≠'+(cA+cB));
+        const gA=Math.ceil(cA/4),gB=Math.ceil(cB/4),G=gA+gB,Go=Math.ceil(O/4),data=new Float32Array(G*4*Go*9*4);
+        for(let o=0;o<O;o++)for(let i=0;i<I;i++){const gi=i<cA?(i>>2):gA+((i-cA)>>2),ci=i<cA?(i&3):((i-cA)&3);
+          for(let t=0;t<9;t++){const row=(o>>2)*9+t,col=gi*4+ci;data[(row*G*4+col)*4+(o&3)]=w.d[((o*I+i)*9)+t];}}
+        const tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tx);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,G*4,Go*9,0,gl.RGBA,gl.FLOAT,data);this._np();
+        const bias=new Float32Array(Go*4);bias.set(bi.d);this.L[nm]={tx,gA,gB,Go,bias};live[out]=O;}
+      else live[out]=cA;}
+  }
+  _np(){const gl=this.gl;for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);}
+  _alloc(){if(this.B)return;const gl=this.gl,S=this.TS;this.B={};
+    for(const [k,[n,lv]] of Object.entries(DN_BUFS)){const s=S>>lv,tx=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D_ARRAY,tx);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.RGBA16F,s,s,n);
+      for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D_ARRAY,p,gl.NEAREST);this.B[k]=tx;}
+    this.out=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,this.out);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,S,S);this._np();}
+  _pass(P,w,h,attach){const gl=this.gl;gl.bindFramebuffer(gl.FRAMEBUFFER,this.fb);
+    const bufs=attach.map((a,i)=>{if(a.layer==null)gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,a.tx,0);
+      else gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,a.tx,0,a.layer);return gl.COLOR_ATTACHMENT0+i;});
+    for(let i=attach.length;i<4;i++)gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,null,0,0);
+    gl.drawBuffers(bufs);gl.viewport(0,0,w,h);gl.useProgram(P.p);gl.bindVertexArray(this.vao);gl.drawArrays(gl.TRIANGLES,0,3);}
+  _tex(unit,target,tx){const gl=this.gl;gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(target,tx);}
+  _run(tw,th){const gl=this.gl;
+    for(const [nm,a,up,b,out,lv] of DN_NET){const w=tw>>lv,h=th>>lv;
+      if(nm==='pool'){const n=DN_BUFS[out][0];const P=this.PP;gl.useProgram(P.p);this._tex(0,gl.TEXTURE_2D_ARRAY,this.B[a]);gl.uniform1i(P.u.A,0);
+        for(let l=0;l<n;l+=4){gl.uniform1i(P.u.l0,l);this._pass(P,w,h,[0,1,2,3].map(k=>({tx:this.B[out],layer:l+k})));}continue;}
+      const L=this.L[nm],last=out==='out',P=last?this.P1:this.P4;gl.useProgram(P.p);
+      this._tex(0,gl.TEXTURE_2D_ARRAY,this.B[a]);this._tex(1,gl.TEXTURE_2D_ARRAY,this.B[b||a]);this._tex(2,gl.TEXTURE_2D,L.tx);
+      gl.uniform1i(P.u.A,0);gl.uniform1i(P.u.B,1);gl.uniform1i(P.u.W,2);gl.uniform1i(P.u.gA,L.gA);gl.uniform1i(P.u.gB,L.gB);gl.uniform1i(P.u.upA,up);
+      gl.uniform1i(P.u.relu,last?0:1);gl.uniform2i(P.u.size,w,h);
+      for(let og=0;og<L.Go;og+=last?1:4){gl.uniform1i(P.u.og0,og);gl.uniform4fv(P.u.bias,L.bias.subarray(og*4,og*4+(last?4:16)));
+        this._pass(P,w,h,last?[{tx:this.out}]:[0,1,2,3].map(k=>({tx:this.B[out],layer:og+k})));}}}
+  async _wait(){const gl=this.gl,s=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+    while(true){const r=gl.clientWaitSync(s,0,0);if(r===gl.ALREADY_SIGNALED||r===gl.CONDITION_SATISFIED)break;if(r===gl.WAIT_FAILED)break;await new Promise(f=>setTimeout(f,4));}gl.deleteSync(s);
+    if(gl.isContextLost())throw new Error('utracono kontekst grafiki podczas odszumiania');}
+  /* color: Float32Array RGBA (liniowe HDR), albedo/normal: Float32Array RGB/RGBA w [0,1] (normal zakodowane n*0.5+0.5) lub null.
+     Wiersz 0 = góra obrazu. Zwraca Float32Array RGBA. */
+  async denoise({color,albedo,normal,width:W,height:H,cs=4,progress}){
+    const gl=this.gl;this._alloc();const S=this.TS,OV=this.OV,IN=S-2*OV;
+    let lsum=0,cnt=0;for(let i=0;i<W*H;i++){const r=color[i*cs],g=color[i*cs+1],b=color[i*cs+2];const l=0.212671*r+0.71516*g+0.072169*b;if(l>=0&&l<1e30){lsum+=Math.log2(l+1e-4);cnt++;}}
+    const sc=cnt?0.18/Math.pow(2,lsum/cnt):1;
+    const nx=Math.max(1,Math.ceil(W/IN)),ny=Math.max(1,Math.ceil(H/IN)),res=new Float32Array(W*H*4),nin=this.aux?3:1;
+    const rb=new Float32Array(S*S*4),inb=new Float32Array(S*S*4*nin);let done=0;
+    for(let ty=0;ty<ny;ty++)for(let tx=0;tx<nx;tx++){
+      // kafelek: obszar wewnętrzny + zakładka; przy brzegach obrazu przesuwamy okno do środka
+      const ix0=tx*IN,iy0=ty*IN,iw=Math.min(IN,W-ix0),ih=Math.min(IN,H-iy0);
+      const tw=Math.min(S,Math.ceil(Math.min(W,iw+2*OV)/16)*16),th=Math.min(S,Math.ceil(Math.min(H,ih+2*OV)/16)*16);
+      const x0=Math.max(0,Math.min(ix0-OV,W-tw)),y0=Math.max(0,Math.min(iy0-OV,H-th));
+      inb.fill(0);
+      for(let y=0;y<th;y++){const sy=Math.min(H-1,Math.max(0,y0+y));for(let x=0;x<tw;x++){const sx=Math.min(W-1,Math.max(0,x0+x)),si=sy*W+sx,di=(y*tw+x)*4;
+        for(let c=0;c<3;c++){let v=color[si*cs+c]*sc;if(!(v>0))v=0;inb[di+c]=dnPuF(Math.min(v,65504))*DN_NS;}
+        if(this.aux){const L2=tw*th*4;
+          // kanały 3..8: albedo (3), normalne (3) – ułożone kolejno w warstwach po 4
+          const al=[albedo[si*4],albedo[si*4+1],albedo[si*4+2]],nr=[normal[si*4],normal[si*4+1],normal[si*4+2]];
+          const v=[al[0],al[1],al[2],nr[0],nr[1],nr[2]];
+          for(let k=0;k<6;k++){const chn=3+k,lay=chn>>2,cmp=chn&3;inb[lay*L2+di+cmp]=Math.min(1,Math.max(0,v[k]));}}}}
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY,this.B.in);
+      for(let l=0;l<nin;l++)gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,l,tw,th,1,gl.RGBA,gl.FLOAT,inb.subarray(l*tw*th*4,(l+1)*tw*th*4));
+      this._run(tw,th);await this._wait();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,this.fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.out,0);
+      for(let i=1;i<4;i++)gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,null,0,0);gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.readPixels(0,0,tw,th,gl.RGBA,gl.FLOAT,rb);
+      for(let y=iy0;y<iy0+ih;y++)for(let x=ix0;x<ix0+iw;x++){const si=((y-y0)*tw+(x-x0))*4,di=(y*W+x)*4;
+        for(let c=0;c<3;c++){const o=rb[si+c];res[di+c]=o>0?Math.max(0,dnPuI(o)/sc):0;}res[di+3]=1;}
+      done++;progress&&progress(done/(nx*ny));}
+    return res;}
+  dispose(){const e=this.gl.getExtension('WEBGL_lose_context');e&&e.loseContext();}
+}
+
 async function bytesFromPng(url){ // wagi sieci zapisane w pikselach PNG: 4 bajty długości + dane
-  const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status);
+  const r=await fetch(url);if(!r.ok)throw new Error(r.status===404?`brak pliku ${url} – wgraj folder „oidn” obok index.html`:`plik ${url}: błąd HTTP ${r.status}`);
   const bmp=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
   const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(bmp,0,0);
   const px=g.getImageData(0,0,c.width,c.height).data,n=px.length/4,raw=new Uint8Array(n*3);
   for(let i=0;i<n;i++){raw[i*3]=px[i*4];raw[i*3+1]=px[i*4+1];raw[i*3+2]=px[i*4+2];}
   const L=raw[0]|raw[1]<<8|raw[2]<<16|raw[3]<<24;return raw.slice(4,4+L).buffer;}
-async function getUnet(aux){const k=aux?'aux':'plain';if(unets[k])return unets[k];
-  oidnMod=oidnMod||await import('./oidn/oidn.js');
-  const buf=await bytesFromPng(aux?'oidn/rt_hdr_alb_nrm.png':'oidn/rt_hdr.png');
-  unets[k]=await oidnMod.initUNetFromBuffer(buf,undefined,{aux,hdr:true});return unets[k];}
+const dnNets={};
+async function getNet(aux){const k=aux?'aux':'plain';if(!dnNets[k])dnNets[k]=parseTZA(await bytesFromPng(aux?'oidn/rt_hdr_alb_nrm.png':'oidn/rt_hdr.png'));return dnNets[k];}
 function readHDR(){const t=ptr._pathTracer.target,w=t.width,h=t.height;let f;
   if(t.texture.type===THREE.FloatType){f=new Float32Array(w*h*4);renderer.readRenderTargetPixels(t,0,0,w,h,f);}
   else{const u=new Uint16Array(w*h*4);renderer.readRenderTargetPixels(t,0,0,w,h,u);f=new Float32Array(u.length);for(let i=0;i<u.length;i++)f[i]=THREE.DataUtils.fromHalfFloat(u[i]);}
-  for(let i=3;i<f.length;i+=4)f[i]=1;return{w,h,f};}
+  return{w,h,f};}
 function renderAux(w,h){ // albedo (czyste kolory) i normalne w tym samym kadrze co ray-tracing
   const rt=new THREE.WebGLRenderTarget(w,h,{type:THREE.UnsignedByteType});const saved=[];
   scene.traverse(o=>{if(o.isMesh&&o.visible)saved.push([o,o.material]);});
@@ -1191,11 +1313,10 @@ function renderAux(w,h){ // albedo (czyste kolory) i normalne w tym samym kadrze
     if(m&&m.userData&&m.userData.trans)b.color.set(0xffffff);if(m&&m.metalness>0.5)b.color.lerp(new THREE.Color(1,1,1),0.3);b.toneMapped=false;return b;};
   const made=[];
   for(const[o,m]of saved){o.material=Array.isArray(m)?m.map(x=>{const b=conv(x);made.push(b);return b;}):(made.push(conv(m)),made[made.length-1]);}
-  scene.background=hdrBgOn()?new THREE.Color(0.5,0.5,0.5):new THREE.Color(S.bg);renderer.setRenderTarget(rt);renderer.render(scene,cam);const al=read();
+  const cc=renderer.getClearColor(new THREE.Color()),ca=renderer.getClearAlpha();scene.background=null;renderer.setClearColor(0,0);renderer.setRenderTarget(rt);renderer.clear();renderer.render(scene,cam);const al=read();renderer.setClearColor(cc,ca);
   const nm=new THREE.MeshNormalMaterial({side:THREE.DoubleSide});for(const[o]of saved)o.material=nm;
   scene.background=new THREE.Color(0,0,0);renderer.render(scene,cam);const nr=read();
   for(const[o,m]of saved)o.material=m;scene.background=bg;renderer.setRenderTarget(prev);rt.dispose();nm.dispose();made.forEach(m=>m.dispose());
-  for(const u of[al,nr])for(let i=3;i<u.length;i+=4)u[i]=255;
   return{al,nr};}
 const showMat=new THREE.ShaderMaterial({uniforms:{map:{value:null}},depthTest:false,depthWrite:false,
   vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
@@ -1203,20 +1324,27 @@ const showMat=new THREE.ShaderMaterial({uniforms:{map:{value:null}},depthTest:fa
 function drawHDR(data,w,h){const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;
   showMat.uniforms.map.value=t;const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.setRenderTarget(null);renderer.autoClear=false;
   fsq.material=showMat;fsq.render(renderer);renderer.autoClear=ac;renderer.setRenderTarget(rt);t.dispose();}
-async function denoiseAI(){
+// WebGL czyta wiersze od dołu; sieć dostaje obraz w tej samej orientacji dla wszystkich wejść, więc nic nie odwracamy
+async function denoiseAI(prog){
   const {w,h,f}=readHDR(),aux=!(S.fstop>0&&S.proj==='persp');
-  const unet=await getUnet(aux);let albedo,normal;
-  if(aux){const {al,nr}=renderAux(w,h);albedo=new ImageData(new Uint8ClampedArray(al.buffer),w,h);normal=new ImageData(new Uint8ClampedArray(nr.buffer),w,h);}
-  const out=await new Promise((res,rej)=>unet.tileExecute({color:{data:f,width:w,height:h},albedo,normal,done:o=>res(o),error:rej}));
-  {let bad=0;const d=out.data,st=Math.max(4,Math.floor(d.length/4000)*4);for(let i=0;i<d.length;i+=st)if(!(d[i]===d[i]))bad++;if(bad>2)throw new Error('sieć zwróciła nieprawidłowe dane');}
-  drawHDR(out.data,w,h);return true;}
+  const T=await getNet(aux);let albedo=null,normal=null;
+  if(aux){const {al,nr}=renderAux(w,h);albedo=new Float32Array(w*h*4);normal=new Float32Array(w*h*4);
+    for(let i=0;i<w*h;i++){const bgp=al[i*4+3]===0;
+      for(let c=0;c<3;c++){ // tło: albedo = kolor tła (przycięty), normalna = zero (0.5 po zakodowaniu) – tak zaleca OIDN
+        albedo[i*4+c]=bgp?Math.min(1,Math.max(0,f[i*4+c])):al[i*4+c]/255;normal[i*4+c]=bgp?0.5:nr[i*4+c]/255;}}}
+  const dn=new GLDenoiser(T,aux,{tile:MOBILE?384:512,overlap:48});
+  try{const out=await dn.denoise({color:f,albedo,normal,width:w,height:h,progress:prog});drawHDR(out,w,h);}
+  finally{dn.dispose();}
+  return true;}
 async function runDenoise(){ // rysuje odszumiony obraz na płótnie; true gdy się udało
-  if(!ptr||!PTL||dnBusy)return false;dnBusy=true;const hs=$('hs'),old=hs&&hs.textContent;
-  try{
-    if(S.dnMethod==='ai'&&await aiCheck()){if(hs)hs.textContent='Odszumianie AI…';
-      try{await denoiseAI();return true;}catch(e){console.warn('OIDN',e);$('dnStatus').textContent='Odszumianie AI nie zadziałało ('+(e&&e.message||e)+'). Użyto filtra.';}}
-    return denoiseToCanvas();
-  }finally{dnBusy=false;if(hs&&old)hs.textContent=old;}}
+  if(!ptr||!PTL||dnBusy)return false;dnBusy=true;const hs=$('hs'),old=hs&&hs.textContent,jt=$('jobT'),jold=jt&&jt.textContent;
+  const prog=p=>{const t='Odszumianie AI… '+Math.round(p*100)+'%';if(job&&jt)jt.textContent=t;else if(hs)hs.textContent=t;};
+  try{prog(0);await denoiseAI(prog);$('dnStatus').textContent='';return true;}
+  catch(e){console.warn('odszumianie',e);$('dnStatus').textContent='Odszumianie nie zadziałało: '+(e&&e.message||e)+'. Zostaje obraz bez odszumiania.';return false;}
+  finally{dnBusy=false;if(hs&&old)hs.textContent=old;if(job&&jt&&jold)jt.textContent=jold;}}
+async function denoiseNow(cb){
+  const ok=await runDenoise();if(!ok||!frozen){cb&&cb(null);return;}
+  cv.toBlob(b=>{if(b&&frozen&&!showOrig)setStill(b);else if(b&&frozen)stillBlob=b;dnBtns();cb&&cb(b);},'image/png');}
 function setStill(b){stillBlob=b;if(stillUrl)URL.revokeObjectURL(stillUrl);stillUrl=URL.createObjectURL(b);const im=$('still');im.src=stillUrl;im.hidden=false;}
 let origUrl=null;
 function dnBtns(){const on=frozen&&!!origBlob;for(const id of['dnCmp','dnCmp2']){const b=$(id);b.hidden=id==='dnCmp'?!on:false;b.disabled=!on;b.textContent=showOrig?'Pokaż odszumiony':'Pokaż oryginał';}}
@@ -1331,7 +1459,7 @@ function drawCmap(clear){
 $('adapt').addEventListener('change',e=>{S.adapt=e.target.checked;save();ptSettings();});
 $('cmapOn').addEventListener('change',e=>{S.cmap=e.target.checked;save();drawCmap();});
 $('dnOn').addEventListener('change',e=>{S.dnOn=e.target.checked;save();});
-$('dnMethod').addEventListener('change',e=>{S.dnMethod=e.target.value;save();dnUI();if(S.dnMethod==='ai')aiCheck();if(frozen&&origBlob&&ptr&&!job){showOrig=false;denoiseNow();}});
+$('dnOn').addEventListener('change',()=>{if(S.dnOn&&frozen&&ptr&&!job&&!origBlob&&stillBlob&&$('pauseBtn').hidden){origBlob=stillBlob;showOrig=false;denoiseNow();}});
 $('dnCmp').onclick=$('dnCmp2').onclick=()=>toggleOrig();
 $('rng').addEventListener('change',e=>{S.rng=e.target.value;save();if(ptr){ptr._pathTracer.material.setDefine('RANDOM_TYPE',S.rng==='strat'?2:0);ptr._pathTracer.material.needsUpdate=true;if(ptOn)ptSettings();}});
 $('adInt').addEventListener('change',e=>{S.adInt=e.target.value;save();if(ptOn)ptSettings();});
@@ -1460,11 +1588,10 @@ $('hdrChips').innerHTML=Object.entries(HDRS).map(([k,v])=>`<button data-h="${k}"
 $('hdrChips').addEventListener('click',e=>{const k=e.target.dataset.h;if(!k)return;setHDR(k);});
 $('hdrBg').addEventListener('change',e=>{S.hdrBg=e.target.value;save();lastBg='';applyLight();if(ptOn)ptRebuild();});
 const fmt={metal:v=>(+v).toFixed(2),rough:v=>(+v).toFixed(2),focal:v=>v+' mm',fill:v=>Math.round(v*100)+'%',expo:v=>(+v).toFixed(2),env:v=>(+v).toFixed(2),
-  key:v=>(+v).toFixed(1),kaz:v=>v+'°',kel:v=>v+'°',ktemp:v=>v+' K',fillL:v=>(+v).toFixed(2),rim:v=>(+v).toFixed(1),shSoft:v=>(+v).toFixed(1),shOp:v=>Math.round(v*100)+'%',bounces:v=>v,blur:v=>'×'+v,noise:v=>(+v).toFixed(1)+'%',hdrRot:v=>v+'°',hdrInt:v=>(+v).toFixed(2)+'×',dnStr:v=>v,fillAz:v=>v+'°',fillEl:v=>v+'°',rimAz:v=>v+'°',rimEl:v=>v+'°',top:v=>(+v).toFixed(1),focus:v=>(v>0?'+':'')+Math.round(v*100)+'%',gloss:v=>Math.round(v*100)+'%'};
+  key:v=>(+v).toFixed(1),kaz:v=>v+'°',kel:v=>v+'°',ktemp:v=>v+' K',fillL:v=>(+v).toFixed(2),rim:v=>(+v).toFixed(1),shSoft:v=>(+v).toFixed(1),shOp:v=>Math.round(v*100)+'%',bounces:v=>v,blur:v=>'×'+v,noise:v=>(+v).toFixed(1)+'%',hdrRot:v=>v+'°',hdrInt:v=>(+v).toFixed(2)+'×',fillAz:v=>v+'°',fillEl:v=>v+'°',rimAz:v=>v+'°',rimEl:v=>v+'°',top:v=>(+v).toFixed(1),focus:v=>(v>0?'+':'')+Math.round(v*100)+'%',gloss:v=>Math.round(v*100)+'%'};
 const LIGHT_KEYS=['expo','env','key','kaz','kel','ktemp','fillL','fillAz','fillEl','fillCol','rim','rimAz','rimEl','rimCol','top','shOn','shSoft','shOp','bg','grad'];
 for(const k of Object.keys(fmt)){$(k).addEventListener('input',e=>{S[k]=+e.target.value;e.target.nextElementSibling.textContent=fmt[k](S[k]);
-  if(k==='dnStr'){if(frozen&&origBlob&&ptr&&!job){showOrig=false;denoiseNow();}}
-  else if(k==='bounces'||k==='focus'||k==='gloss'||k==='blur'||k==='noise'){if(k==='bounces'){S.ptQ='';markChips();}ptSettings();}
+  if(k==='bounces'||k==='focus'||k==='gloss'||k==='blur'||k==='noise'){if(k==='bounces'){S.ptQ='';markChips();}ptSettings();}
   else if(k==='metal'||k==='rough'){matTouched=true;applyMat();}else if(k==='focal'||k==='fill'){if(k==='focal'&&S.proj!=='persp'){S.proj='persp';syncUI();}fit();}else applyLight();
   if(LIGHT_KEYS.includes(k)){S.light='';markChips();}updatePrompt();save();});}
 for(const k of['shOn','grad','edges','spin','zup']){$(k).addEventListener('change',e=>{S[k]=e.target.checked;
@@ -1487,7 +1614,7 @@ function markChips(){
   $('ptBtn').setAttribute('aria-pressed',String(ptOn));$('pt').checked=ptOn;}
 function syncUI(){
   for(const k of Object.keys(fmt)){$(k).value=S[k];$(k).nextElementSibling.textContent=fmt[k](S[k]);}
-  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('dnOn').checked=S.dnOn;$('dnMethod').value=S.dnMethod||'filter';dnUI();$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
+  for(const k of['shOn','grad','edges','spin','zup','adapt','cmapOn'])$(k).checked=k==='cmapOn'?S.cmap:S[k];$('dnOn').checked=S.dnOn;$('jobName').value=S.jobName;$('jobRes').value=S.jobRes;$('adInt').value=S.adInt;$('rng').value=S.rng||'pcg';
   $('bg').value=S.bg;$('fillCol').value=S.fillCol;$('rimCol').value=S.rimCol;$('ptMax').value=Math.min(400,S.ptMax);$('ptMaxN').value=S.ptMax;$('obj').value=S.obj;$('extra').value=S.extra;$('scene').value=S.scene;$('gen').value=S.gen;
   controls.autoRotate=S.spin&&!ptOn;markChips();}
 function hud(){
@@ -1541,7 +1668,7 @@ controls.addEventListener('end',()=>{updatePrompt();});
 controls.addEventListener('change',()=>{req();if(ptOn&&ptr){applyPTCam();ptr.updateCamera();}});
 
 /* start */
-syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));kick();aiCheck();if(S.hdr&&S.hdr!=='none')setHDR(S.hdr);
+syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25));kick();if(S.hdr&&S.hdr!=='none')setHDR(S.hdr);
 /* podpowiedź znika po dotknięciu, po pierwszym ruchu w kadrze albo sama po 6 s */
 {const n=$('note'),hide=()=>{if(n.hidden||n.classList.contains('fade'))return;n.classList.add('fade');setTimeout(()=>{n.hidden=true;n.classList.remove('fade');},400);};
  n.title='Dotknij, aby zamknąć';n.addEventListener('click',hide);cv.addEventListener('pointerdown',hide);setTimeout(hide,6000);}
@@ -1550,5 +1677,3 @@ syncUI();resize();setModel(demo(),'');resInfo();applyLight();fit(dirFrom(35,25))
 </script>
 </body>
 </html>
-
-</body></html>
