@@ -38,13 +38,15 @@ input[type=range]{flex:1;accent-color:var(--pink)}
 small,.note{color:var(--mute);font-size:13px}
 #status{margin-top:12px;font-size:13px;color:var(--amber);min-height:1.2em}
 a{color:var(--teal)}
-#show{position:fixed;z-index:5;top:calc(14px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px))}
+#show{position:fixed;z-index:6;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--pink);border-color:var(--pink);color:#fff;font-size:17px;padding:12px 22px;min-height:52px;border-radius:999px;box-shadow:0 6px 24px rgba(255,61,127,.45)}
+.check{display:flex;gap:10px;align-items:center;margin-top:8px;font-size:14px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:var(--pink);flex:none}
 #drop{position:fixed;inset:0;z-index:9;display:grid;place-items:center;background:rgba(20,6,28,.7);font:400 28px Bungee,sans-serif;color:var(--amber);border:4px dashed var(--pink);pointer-events:none}
 @media(max-width:600px){#panel{top:auto;bottom:calc(10px + env(safe-area-inset-bottom,0px));left:10px;right:10px;width:auto;max-height:42%}h1{font-size:22px}}
 </style>
 
 <div id="stage"></div>
-<button id="show" hidden>Panel</button>
+<button id="show" hidden>Menu</button>
 <div id="drop" hidden>Upuść plik</div>
 <aside id="panel">
   <header><h1>Parkiet</h1><button id="hide">Schowaj</button></header>
@@ -66,7 +68,10 @@ a{color:var(--teal)}
   <div class="row"><input id="bpm" type="range" min="60" max="180" value="120" aria-label="Tempo"><span class="bpm" id="bpmv">120</span><button id="tap">Tap</button></div>
   <small>Z pliku tempo wykrywa się samo. Przy YouTube stuknij Tap kilka razy do bitu.</small>
   <h2>Taniec</h2>
-  <select id="style"><option value="auto">Mieszanka (zmiana co 8 taktów)</option><option value="0">Podskoki</option><option value="1">Kołysanie z rękami w górze</option><option value="2">Twist</option><option value="3">Disco z palcem w górę</option></select>
+  <select id="style"><option value="auto">Mieszanka (nowy taniec co 4 takty)</option><option value="0">Podskoki</option><option value="1">Ręce w górze</option><option value="2">Twist</option><option value="3">Disco z palcem w górę</option><option value="4">Fala rękami</option><option value="5">Running man</option><option value="6">Klaskanie</option><option value="7">Robot</option><option value="8">Kopnięcia</option><option value="9">Bujanie hip-hop</option></select>
+  <label class="check"><input id="tricks" type="checkbox" checked>Sztuczki na koniec frazy: obrót, skok, poza, przysiad</label>
+  <label class="check"><input id="cam" type="checkbox">Kamera zmienia ujęcia co 2 takty</label>
+  <small>Menu schowasz i przywrócisz też dwuklikiem na scenie.</small>
   <div id="status"></div>
 </aside>
 
@@ -244,12 +249,20 @@ $('tap').onclick = () => {
   if (taps.length > 1) setBpm(60 * (taps.length - 1) / (t - taps[0]));
   beat = Math.round(beat);
 };
-function listen(t){
-  if (!analyser || !media || media.paused) { bass *= .9; return; }
+let accent = 0, lvlFast = 0, lvlSlow = .2, loud = 1, quietT = 0, forced = null;
+function listen(t, dt){
+  if (!analyser || !media || media.paused) { bass *= .9; loud = 1; return; }
   analyser.getByteFrequencyData(freq);
   let s = 0; for (let i = 1; i < 9; i++) s += freq[i]; bass = s / 8 / 255;
+  let all = 0; for (let i = 0; i < 200; i++) all += freq[i]; all /= 200 * 255;
+  lvlFast += (all - lvlFast) * .15; lvlSlow += (all - lvlSlow) * .004;
+  loud = Math.min(1.2, Math.max(.4, lvlFast / (lvlSlow + 1e-3)));
+  if (loud < .75) quietT += dt;
+  else if (loud > 1.1 && quietT > 2) { quietT = 0; forced = {start: Math.ceil(beat), type: Math.random() < .5 ? 1 : 0}; }
+  else quietT = Math.max(0, quietT - dt * .5);
   bassAvg += (bass - bassAvg) * .05;
   if (bass > bassAvg * 1.25 && bass > .35 && t - lastOnset > .28) {
+    accent = 1;
     if (lastOnset) { onsets.push(t - lastOnset); if (onsets.length > 16) onsets.shift(); }
     lastOnset = t;
     if (onsets.length >= 6) {
@@ -284,7 +297,8 @@ function mannequin(){
   const visor = new THREE.Mesh(new THREE.BoxGeometry(.18,.05,.06), new THREE.MeshStandardMaterial({color:0x22d3c5, emissive:0x22d3c5, emissiveIntensity:.8}));
   visor.position.set(0,.13,.11); head.add(visor);
   for (const [side, sx] of [['Left',1],['Right',-1]]) {
-    const arm = J(side + 'Arm', chest, .2*sx, .2, 0), ad = [.21*sx, -.21, 0]; seg(arm, ad, .055);
+    const sh = J(side + 'Shoulder', chest, .05*sx, .2, 0); seg(sh, [.15*sx, 0, 0], .05);
+    const arm = J(side + 'Arm', sh, .15*sx, 0, 0), ad = [.21*sx, -.21, 0]; seg(arm, ad, .055);
     const fore = J(side + 'ForeArm', arm, ...ad), fd = [.19*sx, -.19, 0]; seg(fore, fd, .045);
     const hand = J(side + 'Hand', fore, ...fd); seg(hand, [.05*sx,-.05,0], .045, accent);
     const up = J(side + 'UpLeg', hips, .1*sx, -.02, 0); seg(up, [0,-.46,0], .075);
@@ -313,6 +327,8 @@ function findRig(obj){
       else if (/^(upleg|thigh|upperleg)$/.test(part)) put('up' + side);
       else if (/^(leg|calf|lowerleg|shin)$/.test(part)) put('leg' + side);
       else if (part === 'foot') put('foot' + side);
+      else if (/^(shoulder|clavicle)$/.test(part)) put('sh' + side);
+      else if (part === 'hand') put('hand' + side);
     }
   });
   if (!r.hips || !r.armL || !r.armR) return null;
@@ -324,8 +340,9 @@ function findRig(obj){
     const pq = b.parent.getWorldQuaternion(new THREE.Quaternion()).premultiply(rootInv);
     return {b, rest:b.quaternion.clone(), pInv:pq.invert()};
   };
-  const rig = {hips:J(r.hips), spine:J(r.spines[0]), chest:J(r.spines.length > 1 ? r.spines[r.spines.length-1] : null), head:J(r.head || r.neck)};
+  const rig = {hips:J(r.hips), spines:r.spines.map(J), head:J(r.head || r.neck), neck:r.head && r.neck ? J(r.neck) : null};
   for (const s of ['L','R']) {
+    rig['sh'+s] = J(r['sh'+s]); rig['hand'+s] = J(r['hand'+s]);
     rig['arm'+s] = J(r['arm'+s]); rig['fore'+s] = J(r['fore'+s]); rig['up'+s] = J(r['up'+s]); rig['leg'+s] = J(r['leg'+s]); rig['foot'+s] = J(r['foot'+s]);
     const a = toRoot(r['arm'+s]), f = r['fore'+s] ? toRoot(r['fore'+s]) : a.clone().add(new THREE.Vector3(s === 'L' ? 1 : -1, 0, 0));
     const d = f.sub(a).normalize();
@@ -353,7 +370,11 @@ function setDancer(obj, animations = [], label = ''){
     const o0 = document.createElement('option'); o0.value = '-1'; o0.textContent = 'Taniec do muzyki (automatyczny)'; sel.append(o0);
     animations.forEach((a,i) => { const o = document.createElement('option'); o.value = i; o.textContent = 'Animacja z pliku: ' + (a.name || 'nr ' + (i+1)); sel.append(o); });
   }
-  if (label) status(rig ? label + ': znalazłem szkielet, tańczy.' : label + ': brak rozpoznanego szkieletu, więc buja się w całości.');
+  if (label) {
+    let n = 0; if (rig) for (const k in rig) if (rig[k] && rig[k].b) n++;
+    if (rig) n += rig.spines.filter(Boolean).length;
+    status(rig ? label + ': tańczy, porusza ' + n + ' kośćmi.' : label + ': brak rozpoznanego szkieletu, więc buja się w całości.');
+  }
 }
 $('clip').onchange = e => {
   const i = +e.target.value; mixer.stopAllAction();
@@ -382,15 +403,55 @@ setDancer(mannequin());
 
 // ---------- choreography ----------
 const lerp = (a,b,t) => a + (b - a) * t;
-const IDLE = {k:0, rootX:0, hipsZ:0, hipsY:0, chestZ:0, chestY:0, chestX:0, eL:-1.2, eR:-1.2, fL:0, fR:0, bL:.25, bR:.25, nod:0, headZ:0, legL:0, legR:0};
+const ss = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+const NAMES = ['Podskoki','Ręce w górze','Twist','Disco','Fala rękami','Running man','Klaskanie','Robot','Kopnięcia','Bujanie hip-hop'];
+const IDLE = {k:0, jump:0, rootX:0, rootZ:0, spin:0, hipsZ:0, hipsY:0, hipsX:0, chestZ:0, chestY:0, chestX:0, nod:0, headZ:0, headY:0,
+  shL:0, shR:0, eL:-1.2, eR:-1.2, fL:0, fR:0, wL:0, wR:0, bL:.25, bR:.25, hL:0, hR:0, legL:0, legR:0, kickL:0, kickR:0, sideL:0, sideR:0};
+const ROBOT = [
+  {eL:0, eR:-1.2, bL:1.57, bR:.25, headY:.7},
+  {eL:0, eR:0, bL:1.57, bR:1.57, headY:0},
+  {eL:-1.2, eR:0, bL:.25, bR:1.57, headY:-.7},
+  {eL:-.2, eR:-.2, wL:1.5, wR:1.5, bL:.1, bR:.1},
+  {eL:-.3, eR:-.3, wL:1.5, wR:1.5, bL:1.57, bR:1.57, hipsY:.5, headY:.6},
+  {eL:-.3, eR:-.3, wL:1.5, wR:1.5, bL:1.57, bR:1.57, hipsY:-.5, headY:-.6},
+  {eL:.9, eR:-1.2, bL:1.57, bR:.25, headZ:.25, hipsZ:.12},
+  {eL:-1.2, eR:.9, bL:.25, bR:1.57, headZ:-.25, hipsZ:-.12},
+];
 function move(i, b){
-  const on = (1 + Math.cos(2*Math.PI*b)) / 2, half = Math.sin(Math.PI*b), t2 = .5 - .5*Math.cos(Math.PI*b);
-  const p = {...IDLE};
-  if (i === 0) Object.assign(p, {k:.22*on, hipsZ:.05*half, chestZ:-.04*half, chestX:.06*on, eL:-.85, eR:-.85, fL:-.35 - .5*Math.max(0, half), fR:-.35 - .5*Math.max(0, -half), bL:1.6, bR:1.6, nod:.16*on});
-  if (i === 1) Object.assign(p, {k:.1*on, rootX:.09*half, hipsZ:.15*half, chestZ:-.11*half, eL:.8 + .35*half, eR:.8 - .35*half, bL:.35, bR:.35, nod:.06*on, headZ:-.1*half});
-  if (i === 2) Object.assign(p, {k:.15*on, hipsY:.42*half, chestY:-.3*half, eL:-.75, eR:-.75, fL:-.2 - .5*half, fR:-.2 + .5*half, bL:1.3, bR:1.3, nod:.1*on, legL:.3*Math.max(0, half), legR:.3*Math.max(0, -half)});
-  if (i === 3) Object.assign(p, {k:.12*on, rootX:.06*(t2*2 - 1), hipsZ:.16*(t2*2 - 1), chestZ:-.08*(t2*2 - 1), eR:lerp(1.25, -.35, t2), fR:lerp(-.25, -.9, t2), bR:.1, eL:-.95, fL:.3, bL:1.9, nod:.1*on, legL:.25*t2});
+  const P = Math.PI, on = (1 + Math.cos(2*P*b)) / 2, half = Math.sin(P*b), t2 = .5 - .5*Math.cos(P*b), slow = Math.sin(P*b/2);
+  const pos = v => Math.max(0, v), p = {...IDLE};
+  switch (i) {
+  case 0: Object.assign(p, {k:.22*on, hipsZ:.05*half, chestZ:-.04*half, chestX:.06*on, eL:-.85, eR:-.85, fL:-.35 - .5*pos(half), fR:-.35 - .5*pos(-half), bL:1.6, bR:1.6, nod:.16*on, shL:.15*on, shR:.15*on, hL:.3*on, hR:.3*on}); break;
+  case 1: Object.assign(p, {k:.1*on, rootX:.09*half, hipsZ:.15*half, chestZ:-.11*half, eL:.8 + .35*half, eR:.8 - .35*half, bL:.35, bR:.35, hL:.6*half, hR:-.6*half, nod:.06*on, headZ:-.1*half, shL:.25*pos(half), shR:.25*pos(-half)}); break;
+  case 2: Object.assign(p, {k:.15*on, hipsY:.42*half, chestY:-.3*half, headY:.15*half, eL:-.75, eR:-.75, fL:-.2 - .5*half, fR:-.2 + .5*half, bL:1.3, bR:1.3, nod:.1*on, legL:.3*pos(half), legR:.3*pos(-half)}); break;
+  case 3: Object.assign(p, {k:.12*on, rootX:.06*(t2*2 - 1), hipsZ:.16*(t2*2 - 1), chestZ:-.08*(t2*2 - 1), eR:lerp(1.25, -.35, t2), fR:lerp(-.25, -.9, t2), bR:.1, eL:-.95, fL:.3, bL:1.9, nod:.1*on - .2*(1 - t2), headY:-.35*(1 - t2), legL:.25*t2, shR:.2*(1 - t2)}); break;
+  case 4: { const f = P*b; Object.assign(p, {k:.08*on, shL:.3*Math.sin(f), eL:.1 + .25*Math.sin(f - .6), bL:.45 + .4*Math.sin(f - 1.2), hL:.7*Math.sin(f - 1.8),
+    chestZ:.1*Math.sin(f - 2.4), headZ:.12*Math.sin(f - 2.4), shR:.3*Math.sin(f - 3), eR:.1 + .25*Math.sin(f - 3.6), bR:.45 + .4*Math.sin(f - 4.2), hR:.7*Math.sin(f - 4.8)}); break; }
+  case 5: Object.assign(p, {k:.12 + .1*on, legL:.95*pos(half), legR:.95*pos(-half), eL:-1, eR:-1, fL:-.7*pos(-half) + .3*pos(half), fR:-.7*pos(half) + .3*pos(-half), bL:1.6, bR:1.6, chestX:.1, nod:.1*on, hipsY:.12*half}); break;
+  case 6: { const c = on ** 4, m = b % 4, up = m > 2.5 && m < 3.5 ? Math.sin(P*(m - 2.5)) : 0;
+    Object.assign(p, {k:.15*on, hipsZ:.08*half, nod:.12*on - .25*up, eL:lerp(-.15, 1.15 + .35*c, up), eR:lerp(-.15, 1.15 + .35*c, up), wL:lerp(.85 + .6*c, 0, up), wR:lerp(.85 + .6*c, 0, up), bL:.35, bR:.35, hL:-.3*c, hR:-.3*c}); break; }
+  case 7: { const s = Math.floor(b), A = ROBOT[(s + 7) % 8], B = ROBOT[s % 8], w = ss((b - s) / .18);
+    for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) p[k] = lerp(k in A ? A[k] : IDLE[k], k in B ? B[k] : IDLE[k], w);
+    p.k = .1; break; }
+  case 8: { const g = b + .5, side = Math.floor(g) % 2, amp = Math.sin(P*(g % 1));
+    Object.assign(p, {k:.08 + .1*amp, kickL:side ? 0 : amp, kickR:side ? amp : 0, eL:-.2, eR:-.2, bL:.3, bR:.3, hL:.3, hR:.3, chestX:-.12*amp, nod:.08*on, hipsY:(side ? -.15 : .15)*amp}); break; }
+  case 9: Object.assign(p, {k:.2*on, chestX:.2*on - .06, hipsX:-.12*on, nod:.28*on - .05, eL:-1.05, eR:-1.05, fL:-.3*half, fR:.3*half, bL:.9, bR:.9, hL:.3*half, hR:-.3*half,
+    shL:.18*on, shR:.18*on, rootX:.06*slow, hipsZ:.08*slow, headZ:.08*half, sideL:.08*pos(slow), sideR:.08*pos(-slow)}); break;
+  }
   return p;
+}
+const blendTo = (p, tgt, w) => { for (const k in tgt) p[k] = lerp(p[k], tgt[k], w); };
+function trick(p, type, u){
+  const env = Math.sin(Math.PI * u), hold = ss(u * 4) * ss((1 - u) * 4);
+  if (type === 0) { p.spin += 2 * Math.PI * ss(u); blendTo(p, {eL:.1, eR:.1, bL:.3, bR:.3, wL:0, wR:0, fL:0, fR:0, nod:-.1}, env); }
+  if (type === 1) {
+    p.jump = u > .25 && u < .75 ? 1 - ((u - .5) / .25) ** 2 : 0;
+    const crouch = u < .25 ? Math.sin(Math.PI * u / .25) : u > .75 ? Math.sin(Math.PI * (u - .75) / .25) : 0;
+    blendTo(p, {k:.4, chestX:.25}, crouch);
+    blendTo(p, {eL:1.3, eR:1.3, wL:0, wR:0, fL:0, fR:0, bL:.1, bR:.1, nod:-.25, legL:.5, legR:.5}, p.jump);
+  }
+  if (type === 2) blendTo(p, {eL:1.05, eR:1.05, fL:0, fR:0, wL:0, wR:0, bL:0, bR:0, hL:0, hR:0, nod:-.3, headY:0, k:.05, chestX:-.12, sideL:.3, sideR:.3, hipsY:0, hipsZ:0}, hold);
+  if (type === 3) blendTo(p, {k:.65, eL:-.1, eR:-.1, wL:1.3, wR:1.3, bL:.2, bR:.2, chestX:.35, nod:.1, legL:0, legR:0, kickL:0, kickR:0}, env);
 }
 const _q = new THREE.Quaternion(), _a = new THREE.Vector3();
 function drive(j, ops){
@@ -399,26 +460,30 @@ function drive(j, ops){
   for (const [axis, ang] of ops) { if (!ang) continue; _a.copy(axis).applyQuaternion(j.pInv); _q.setFromAxisAngle(_a, ang); q.premultiply(_q); }
 }
 function pose(p, energy){
-  for (const k in p) p[k] = lerp(IDLE[k], p[k], energy);
-  root.rotation.y = baseYaw;
-  root.position.x = p.rootX;
+  for (const k in p) if (k !== 'spin') p[k] = lerp(IDLE[k], p[k], energy);
+  root.rotation.y = baseYaw + p.spin;
+  root.position.x = p.rootX; root.position.z = p.rootZ;
   if (!rig) {
     const on = p.k / .22;
-    root.position.y = .08 * on; root.rotation.y += p.hipsY + p.hipsZ * 2; root.rotation.z = p.hipsZ * .4;
+    root.position.y = .08 * on + p.jump * .35; root.rotation.y += p.hipsY + p.hipsZ * 2; root.rotation.z = p.hipsZ * .4;
     root.scale.set(1 + .03*on, 1 - .04*on, 1 + .03*on); return;
   }
-  root.position.y = -legLen * (1 - Math.cos(p.k)) * .95;
-  drive(rig.hips, [[Z, p.hipsZ], [Y, p.hipsY]]);
-  const ch = [[Z, p.chestZ/2], [Y, p.chestY/2], [X, p.chestX/2]];
-  drive(rig.spine, ch); drive(rig.chest, ch);
-  drive(rig.head, [[X, p.nod], [Z, p.headZ]]);
+  root.position.y = -legLen * (1 - Math.cos(p.k)) * .95 + p.jump * .35;
+  drive(rig.hips, [[Z, p.hipsZ], [Y, p.hipsY], [X, p.hipsX]]);
+  const sp = rig.spines.filter(Boolean), n = sp.length || 1;
+  for (const j of sp) drive(j, [[Z, p.chestZ/n], [Y, p.chestY/n], [X, p.chestX/n]]);
+  const hs = rig.neck ? .5 : 1, hd = [[X, p.nod*hs], [Z, p.headZ*hs], [Y, p.headY*hs]];
+  drive(rig.neck, hd); drive(rig.head, hd);
   for (const s of ['L','R']) {
-    drive(rig['arm'+s], [[Z, (p['e'+s] - rig['e0'+s]) * rig['sx'+s]], [X, p['f'+s]]]);
+    const sx = rig['sx'+s];
+    drive(rig['sh'+s], [[Z, p['sh'+s] * .5 * sx]]);
+    drive(rig['arm'+s], [[Z, (p['e'+s] - rig['e0'+s]) * sx], [Y, -sx * p['w'+s]], [X, p['f'+s]]]);
     drive(rig['fore'+s], [[rig['bend'+s], p['b'+s]]]);
-    const lift = p['leg'+s];
-    drive(rig['up'+s], [[X, -(p.k + lift)]]);
+    drive(rig['hand'+s], [[rig['bend'+s], p['h'+s]]]);
+    const lift = p['leg'+s], kick = p['kick'+s];
+    drive(rig['up'+s], [[X, -(p.k + lift + kick)], [Z, p['side'+s] * sx]]);
     drive(rig['leg'+s], [[X, 2*p.k + 1.6*lift]]);
-    drive(rig['foot'+s], [[X, -p.k - .6*lift]]);
+    drive(rig['foot'+s], [[X, -p.k - .6*lift + .4*kick]]);
   }
 }
 
@@ -434,35 +499,54 @@ function drawVis(t, on){
     g.fillRect(i*bw + 3, H - 40 - h, bw - 6, h);
   }
   g.fillStyle = '#ffb020'; g.font = '44px Bungee, Impact, sans-serif'; g.textAlign = 'center';
-  g.fillText(src === 'none' ? 'WKLEJ LINK Z YOUTUBE' : bpm + ' BPM', W/2, 70);
+  g.fillText(src === 'none' ? 'WKLEJ LINK Z YOUTUBE' : NAMES[curMove].toUpperCase(), W/2, 70);
+  g.font = '22px Bungee, Impact, sans-serif'; g.fillStyle = '#22d3c5'; g.fillText(bpm + ' BPM', W/2, 104);
+  const bi = Math.floor(beat);
+  for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(W/2 + (i - 1.5) * 34, 134, i === ((bi % 4) + 4) % 4 ? 11 : 7, 0, 7); g.fillStyle = i === ((bi % 4) + 4) % 4 ? '#ff3d7f' : 'rgba(255,255,255,.25)'; g.fill(); }
   visTex.needsUpdate = true;
 }
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
 let energy = 1, lastBeatInt = -1, prevMove = 0, curMove = 0, segStart = 0;
+const ORDER = [0,4,2,6,9,1,7,5,3,8];
+const SHOTS = [[0,1.9,6.2, 0,1.2,0],[-3.6,1.1,4.2, 0,1.3,0],[3.6,1.5,4, 0,1.2,0],[0,.5,3.4, 0,1.3,0],[0,4.6,4.6, 0,.8,0],[1.2,1.6,2.6, 0,1.4,0]];
+const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
+controls.addEventListener('start', () => { $('cam').checked = false; });
 function frame(){
   const dt = Math.min(clock.getDelta(), .1), t = clock.elapsedTime, play = isPlaying();
-  listen(t);
+  listen(t, dt);
   beat += dt * bpm / 60 * (play ? 1 : .5);
-  energy += ((play ? 1 : .3) - energy) * Math.min(1, dt * 2);
+  energy += ((play ? (src === 'file' && analyser ? loud : 1) : .3) - energy) * Math.min(1, dt * 2);
   const bi = Math.floor(beat), on = (1 + Math.cos(2*Math.PI*beat)) / 2;
-  const sel = $('style').value, want = sel === 'auto' ? Math.floor(beat / 32) % 4 : +sel;
+  if (bi !== lastBeatInt) { lastBeatInt = bi; if (!(src === 'file' && analyser)) accent = bi % 4 === 0 ? 1 : .45; }
+  accent *= Math.exp(-dt * 6);
+  const block = Math.floor(beat / 16), local = beat - block * 16;
+  const sel = $('style').value, want = sel === 'auto' ? ORDER[block % ORDER.length] : +sel;
   if (want !== curMove) { prevMove = curMove; curMove = want; segStart = beat; }
   if (mixer && $('clip').value !== '-1') mixer.update(dt * (play ? 1 : .3));
   else {
     const w = Math.min(1, (beat - segStart) / 2), a = move(prevMove, beat), b = move(curMove, beat), p = {};
     for (const k in a) p[k] = lerp(a[k], b[k], w * w * (3 - 2*w));
+    p.k += .07 * accent; p.chestX += .05 * accent;
+    if (forced && beat >= forced.start + 2) forced = null;
+    if (forced && beat >= forced.start) trick(p, forced.type, (beat - forced.start) / 2);
+    else if ($('tricks').checked && play && local >= 14) trick(p, (block * 7 + 3) % 4, (local - 14) / 2);
     pose(p, energy);
   }
-  if (bi !== lastBeatInt) { lastBeatInt = bi; }
+  if ($('cam').checked) {
+    const s = SHOTS[Math.floor(beat / 8) % SHOTS.length], f = innerWidth < innerHeight ? 1.5 : 1;
+    camPos.set(s[0]*f, s[1], s[2]*f); camTgt.set(s[3], s[4], s[5]);
+    const k = 1 - Math.exp(-dt * 5); camera.position.lerp(camPos, k); controls.target.lerp(camTgt, k);
+  }
+  key.intensity = 1.3 + .8 * accent;
   const pat = Math.floor(beat / 8) % 3;
   for (const m of tiles) {
     const {ix, iz, d} = m.userData; let lit, ci;
     if (pat === 0) { lit = (ix + iz + bi) % 2 === 0; ci = (bi + (ix + 10)) % 5; }
     else if (pat === 1) { lit = Math.abs(d - (beat % 6)) < .8; ci = (Math.floor(d) + bi) % 5; }
     else { lit = ((ix * 7 + iz * 13 + bi * 5) & 3) === 0; ci = ((ix + 20) * 3 + iz + 10 + bi) % 5; }
-    const target = lit ? (play ? .55 + .45*on : .35) : .03;
+    const target = lit ? (play ? .55 + .45*on + .5*accent : .35) : .03 + (bi % 4 === 0 ? .25 * accent : 0);
     m.material.emissive.copy(PAL[ci]); m.material.emissiveIntensity += (target - m.material.emissiveIntensity) * .25;
   }
   ball.rotation.y += dt * .6; sparks.rotation.y = ball.rotation.y; sparks.material.opacity = .3 + .5*on*energy;
@@ -478,7 +562,9 @@ function frame(){
 status('Wgraj ludzika i wklej link do muzyki.');
 frame();
 
-$('hide').onclick = () => { $('panel').hidden = true; $('show').hidden = false; };
-$('show').onclick = () => { $('panel').hidden = false; $('show').hidden = true; };
+const menu = open => { $('panel').hidden = !open; $('show').hidden = open; };
+$('hide').onclick = () => menu(false);
+$('show').onclick = () => menu(true);
+css.domElement.addEventListener('dblclick', () => menu($('panel').hidden));
 }
 </script>
